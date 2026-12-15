@@ -1,0 +1,496 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: 'Jameel Noori Nastaleeq';
+  src: url('https://cdn.jsdelivr.net/gh/zaheer-khasi/urdu-fonts/JameelNooriNastaleeq.woff2') format('woff2'),
+       url('https://cdn.jsdelivr.net/gh/zaheer-khasi/urdu-fonts/JameelNooriNastaleeq.ttf') format('truetype');
+  font-weight: normal;
+  font-style: normal;
+  font-display: swap;
+}
+
+.nastaliq-text,
+.nastaliq-text * {
+  font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
+}
+
+/* Separate word CSS styles (preserved for Urdu print receipts) */
+.word-ittefaq,
+.word-iron,
+.word-and,
+.word-cement,
+.word-store {
+  font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Urdu Typesetting', serif !important;
+  font-weight: 800 !important;
+}
+
+:root {
+  --background: #F3F5F8;
+  --foreground: #0F172A;
+  --font-erp: 'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+
+  /* Enterprise ERP palette */
+  --brand-blue: #1565C0;
+  --brand-blue-dark: #0D47A1;
+  --brand-pink: #C62828;
+  --brand-green: #1B7A43;
+  --brand-cyan: #0277BD;
+  --brand-periwinkle: #283593;
+  --brand-warning: #B45309;
+
+  --brand-blue-tint: #EBF3FC;
+  --brand-pink-tint: #FDEEEE;
+  --brand-green-tint: #EDF7F1;
+  --brand-cyan-tint: #E8F4FA;
+  --brand-periwinkle-tint: #ECEFF8;
+
+  /* Surfaces & borders */
+  --erp-canvas: #F3F5F8;
+  --erp-surface: #FFFFFF;
+  --erp-surface-subtle: #F8FAFC;
+  --erp-surface-header: #F1F5F9;
+  --erp-border: #DCE2EA;
+  --erp-border-strong: #CBD5E1;
+  --erp-text: #0F172A;
+  --erp-text-secondary: #475569;
+  --erp-text-muted: #64748B;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-brand-blue: var(--brand-blue);
+  --color-brand-pink: var(--brand-pink);
+  --color-brand-green: var(--brand-green);
+  --color-brand-cyan: var(--brand-cyan);
+  --color-brand-periwinkle: var(--brand-periwinkle);
+  --font-sans: var(--font-erp);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/* Consistent light enterprise workspace */
+body,
+html {
+  background-color: #F3F5F8 !important;
+  color: #0F172A;
+  font-family: var(--font-erp);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #F3F5F8;
+    --foreground: #0F172A;
+  }
+
+  body,
+  html {
+    background-color: #F3F5F8 !important;
+  }
+}
+
+/* Enterprise typography across application (respects Urdu Nastaliq overrides above) */
+body,
+button,
+input,
+select,
+textarea,
+table,
+th,
+td {
+  font-family: var(--font-erp);
+}
+
+/* ==========================================================================
+   MANDATORY GLOBAL RULE: STRICT 0px BORDER RADIUS (SQUARE / RECTANGULAR UI)
+   ========================================================================== */
+*,
+*::before,
+*::after {
+  border-radius: 0px !important;
+}
+
+/* Preserve circular SVG spinner geometry only */
+svg,
+svg *,
+.erp-spinner,
+.MuiCircularProgress-root,
+.MuiCircularProgress-svg,
+.MuiCircularProgress-circle {
+  border-radius: initial !important;
+}
+
+.erp-spinner {
+  border-radius: 50% !important;
+}
+
+/* Clean custom scrollbars for enterprise data density */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F1F5F9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* Enterprise utility classes */
+.erp-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sidebar — dark petrol / teal-navy enterprise chrome */
+.sidebar-header-shell {
+  position: relative;
+  background: #092431;
+}
+
+.sidebar-header-accent {
+  display: none;
+}
+
+.sidebar-header-accent-shine {
+  display: none;
+}
+
+.sidebar-header-ornament {
+  display: none;
+}
+
+.sidebar-brand {
+  position: relative;
+  padding: 0;
+  border-left: none;
+}
+
+.sidebar-brand-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: #FFFFFF !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-brand-sub {
+  display: block;
+  margin-top: 2px;
+  font-weight: 500;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: #FFFFFF !important;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-brand-glow {
+  display: none;
+}
+
+.sidebar-brand-collapsed {
+  font-weight: 700;
+  font-size: 0.85rem;
+  text-align: center;
+  line-height: 1.1;
+  color: #2DD4BF;
+  letter-spacing: 0.04em;
+}
+
+/* Sidebar footer */
+.sidebar-powered-footer {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid rgba(45, 212, 191, 0.22);
+  background: rgba(14, 53, 69, 0.62);
+}
+
+.sidebar-powered-footer-label {
+  display: block;
+  font-size: 0.5625rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #7A95A6;
+  line-height: 1.2;
+}
+
+.sidebar-powered-footer-name {
+  display: block;
+  font-size: 0.725rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  text-align: center;
+  color: #2DD4BF;
+}
+
+.sidebar-powered-name {
+  color: #2DD4BF;
+}
+
+.sidebar-powered-collapsed {
+  background: rgba(20, 184, 166, 0.16);
+  border: 1px solid rgba(45, 212, 191, 0.34);
+  color: #2DD4BF;
+}
+
+/* Sidebar search — crisp dark teal-navy enterprise input */
+.sidebar-search-wrap {
+  position: relative;
+  border: 1px solid rgba(45, 212, 191, 0.2);
+  background: #0C2F3E;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.sidebar-search-wrap:focus-within {
+  border-color: #2DD4BF;
+  background: #0E3647;
+  outline: none;
+}
+
+.sidebar-search-inner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  background: transparent;
+}
+
+.sidebar-search-inner .sidebar-search-icon {
+  color: #7A95A6;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.sidebar-search-wrap:focus-within .sidebar-search-icon {
+  color: #2DD4BF;
+}
+
+.sidebar-search-input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent !important;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #F1F5F9 !important;
+  -webkit-text-fill-color: #F1F5F9 !important;
+  min-width: 0;
+}
+
+.sidebar-search-input::placeholder {
+  color: #6B8B9C !important;
+  -webkit-text-fill-color: #6B8B9C !important;
+  font-weight: 400 !important;
+}
+
+/* Dashboard scrolling container */
+.dashboard-main-scroll {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dashboard-layout-root {
+  height: 100vh;
+  max-height: 100dvh;
+}
+
+@media print {
+  .dashboard-main-scroll {
+    height: auto !important;
+    overflow: visible !important;
+  }
+}
+
+.login-page {
+  overflow: hidden;
+  height: 100vh;
+}
+
+/* Lightweight purposeful transitions */
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-3px); }
+  40%, 80% { transform: translateX(3px); }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.2s ease-out;
+}
+
+.animate-shake {
+  animation: shake 0.35s ease-in-out;
+}
+
+.animate-slide-in-up,
+.animate-slide-in-left {
+  animation: fadeIn 0.2s ease-out;
+}
+
+/* Remove spinner arrows from input type number */
+input::-webkit-outer-spin-button,
+input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  appearance: none;
+  margin: 0;
+}
+
+input[type=number] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* High-contrast readable input values (including disabled fields) */
+.MuiInputBase-input,
+.MuiInputBase-input.Mui-disabled,
+.MuiSelect-select,
+.MuiSelect-select.Mui-disabled,
+input,
+input:disabled,
+select,
+select:disabled,
+textarea,
+textarea:disabled {
+  color: #0F172A !important;
+  -webkit-text-fill-color: #0F172A !important;
+  opacity: 1 !important;
+  font-weight: 500 !important;
+}
+
+.MuiInputBase-input::placeholder,
+input::placeholder,
+textarea::placeholder {
+  color: #64748B !important;
+  -webkit-text-fill-color: #64748B !important;
+  font-weight: 400 !important;
+}
+
+input[type="number"]::placeholder,
+.MuiInputBase-input[type="number"]::placeholder {
+  color: #334155 !important;
+  -webkit-text-fill-color: #334155 !important;
+  font-weight: 600 !important;
+  opacity: 1 !important;
+}
+
+/* Keep sidebar search text crisp light on dark teal-navy sidebar */
+input.sidebar-search-input,
+.sidebar-search-input {
+  color: #F1F5F9 !important;
+  -webkit-text-fill-color: #F1F5F9 !important;
+}
+
+input.sidebar-search-input::placeholder,
+.sidebar-search-input::placeholder {
+  color: #6B8B9C !important;
+  -webkit-text-fill-color: #6B8B9C !important;
+}
+
+/* Keep the transaction type selection input in dark banners white */
+.MuiInputBase-input[placeholder="Select Transaction Type"] {
+  color: #FFFFFF !important;
+  -webkit-text-fill-color: #FFFFFF !important;
+  font-weight: 600 !important;
+}
+
+/* Hide native select element in MUI Select components to avoid text overlap */
+.MuiSelect-nativeInput {
+  opacity: 0 !important;
+}
+
+/* Ledger Table Hover Highlights */
+.ledger-row-hover {
+  transition: background-color 0.12s ease-in-out !important;
+}
+.ledger-row-hover:hover {
+  background-color: #EBF3FC !important;
+  box-shadow: inset 3px 0 0 #1565C0 !important;
+}
+
+.ledger-row-hover-credit {
+  transition: background-color 0.12s ease-in-out !important;
+}
+.ledger-row-hover-credit:hover {
+  background-color: #EDF7F1 !important;
+  box-shadow: inset 3px 0 0 #1B7A43 !important;
+}
+
+.ledger-row-hover-debit {
+  transition: background-color 0.12s ease-in-out !important;
+}
+.ledger-row-hover-debit:hover {
+  background-color: #FDEEEE !important;
+  box-shadow: inset 3px 0 0 #C62828 !important;
+}
+
+@media print {
+  .ledger-row-hover:hover,
+  .ledger-row-hover-credit:hover,
+  .ledger-row-hover-debit:hover {
+    box-shadow: none !important;
+  }
+
+  /* Force thermal printed bill text to be bold and solid black */
+  body.print-thermal,
+  body.print-thermal * {
+    font-weight: 700 !important;
+    color: #000000 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}
+
+/* Force thermal receipt preview text to be bold and solid black */
+.thermal-receipt,
+.thermal-receipt *,
+#receipt-whatsapp-capture,
+#receipt-whatsapp-capture *,
+#receipt-preview,
+#receipt-preview *,
+#payment-receipt-preview,
+#payment-receipt-preview *:not(.remaining-balance-bar):not(.remaining-balance-bar *) {
+  font-weight: 700;
+  color: #000000;
+}
+
+#payment-receipt-preview .remaining-balance-bar,
+#payment-receipt-preview .remaining-balance-bar * {
+  color: #FFFFFF !important;
+}
+
+/* Subtle AI Munshi animations */
+@keyframes ai-munshi-text-fade-keyframes {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.ai-munshi-text-fade {
+  animation: ai-munshi-text-fade-keyframes 0.2s ease-out;
+}
