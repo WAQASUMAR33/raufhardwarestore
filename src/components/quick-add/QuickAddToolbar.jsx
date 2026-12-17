@@ -8,6 +8,7 @@ import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined';
 import Inventory2OutlinedIcon from '@mui/icons-material/Inventory2Outlined';
 import CategoryOutlinedIcon from '@mui/icons-material/CategoryOutlined';
 import AccountTreeOutlinedIcon from '@mui/icons-material/AccountTreeOutlined';
+import LocalOfferOutlinedIcon from '@mui/icons-material/LocalOfferOutlined';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
 import QUICK_ADD_ROUTES from './routes';
 
@@ -18,6 +19,7 @@ const ALL_KEYS = [
   'product',
   'category',
   'subCategory',
+  'brand',
 ];
 
 /**
@@ -97,6 +99,14 @@ export default function QuickAddToolbar({
       href: routes.subCategories || QUICK_ADD_ROUTES.subCategories,
       pageTitle: 'Open Sub-Categories Page (new tab)',
       accent: '#475569',
+    },
+    {
+      key: 'brand',
+      label: 'Brand',
+      icon: LocalOfferOutlinedIcon,
+      href: routes.brands || QUICK_ADD_ROUTES.brands,
+      pageTitle: 'Open Brand Management Page (new tab)',
+      accent: '#0F766E',
     },
   ].filter((item) => visibleModals.includes(item.key));
 

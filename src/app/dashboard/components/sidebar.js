@@ -105,6 +105,7 @@ const ROUTE_MAP = {
   'payment-promises': '/dashboard/payment-promises',
   'categories': '/dashboard/categories',
   'sub-categories': '/dashboard/subcategories',
+  'brands': '/dashboard/brands',
   'products': '/dashboard/products',
   'purchases': '/dashboard/purchases',
   'new-purchase': '/dashboard/purchases',
@@ -217,6 +218,7 @@ export default function Sidebar({
 
     { id: 'categories', name: 'Category Management', icon: FolderIcon, category: 'product-management', parent: 'Product Management' },
     { id: 'sub-categories', name: 'Sub Category Management', icon: FolderOpenIcon, category: 'product-management', parent: 'Product Management' },
+    { id: 'brands', name: 'Brand Management', icon: LabelIcon, category: 'product-management', parent: 'Product Management' },
     { id: 'products', name: 'Product List', icon: InventoryIcon, category: 'product-management', parent: 'Product Management' },
 
     { id: 'expense-titles', name: 'Expense Titles', icon: LabelIcon, category: 'financial', parent: 'Finance' },

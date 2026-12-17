@@ -1,7 +1,9 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { formatDatePK } from '@/lib/date-helper';
+import { resolveStaffRole, isBranchUserManager } from '@/lib/user-role';
+import EditableCustomerRow from './components/EditableCustomerRow';
 import {
   Box,
   Container,
@@ -132,6 +134,29 @@ export default function CustomersPage() {
   const [showCustomerForm, setShowCustomerForm] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState(null);
   const [formData, setFormData] = useState({ ...EMPTY_CUSTOMER_FORM });
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isInlineEditMode, setIsInlineEditMode] = useState(false);
+
+  // Determine whether the logged-in user is an Admin (for Admin-only inline list editing)
+  useEffect(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('user') : null;
+      if (!raw) {
+        setIsAdmin(false);
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      const effectiveRole = String(resolveStaffRole(parsed) || '').toUpperCase();
+      const adminAllowed =
+        ['SUPER_ADMIN', 'HQ_SUPER_ADMIN', 'BRANCH_SUPER_ADMIN', 'ADMIN'].includes(effectiveRole) ||
+        isBranchUserManager(parsed);
+      setIsAdmin(Boolean(adminAllowed));
+      if (!adminAllowed) setIsInlineEditMode(false);
+    } catch {
+      setIsAdmin(false);
+      setIsInlineEditMode(false);
+    }
+  }, []);
 
   // Popup states
   const [showCustomerTypePopup, setShowCustomerTypePopup] = useState(false);
@@ -624,6 +649,43 @@ export default function CustomersPage() {
       setIsAddingCity(false);
     }
   };
+
+  // Admin-only inline spreadsheet row auto-save
+  const handleInlineSaveCustomer = useCallback(async (cusId, payload) => {
+    if (!isAdmin) return false;
+    try {
+      const response = await fetch('/api/customers', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: cusId, ...payload }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setSnackbar({
+          open: true,
+          message: data?.error || 'Failed to update account',
+          severity: 'error',
+        });
+        return false;
+      }
+      setCustomers((prev) =>
+        prev.map((c) =>
+          Number(c.cus_id) === Number(cusId)
+            ? { ...data, sequentialId: c.sequentialId }
+            : c
+        )
+      );
+      return true;
+    } catch (error) {
+      console.error('Inline customer save error:', error);
+      setSnackbar({
+        open: true,
+        message: 'Network error while saving account',
+        severity: 'error',
+      });
+      return false;
+    }
+  }, [isAdmin]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -1217,17 +1279,76 @@ export default function CustomersPage() {
         {/* Accounts Table */}
         <div className="px-4 sm:px-6 pb-4">
           <div className="bg-white border border-slate-200 shadow-sm overflow-hidden max-w-full">
-            <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className={`px-4 sm:px-5 py-2.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 ${isAdmin && isInlineEditMode ? 'bg-[#EFF6FF]' : 'bg-[#F8FAFC]'}`}>
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <h2 className="text-xs font-extrabold text-slate-800 uppercase tracking-widest">Accounts List</h2>
                 <span className="bg-blue-600 text-white text-[10px] px-2 py-0.5 font-bold tabular-nums">
                   {totalCustomers} total
                 </span>
+                {isAdmin && isInlineEditMode && (
+                  <span className="bg-white text-[#1565C0] border border-[#93C5FD] text-[10px] px-2 py-0.5 font-bold">
+                    Admin Edit Mode · Enter / Blur auto-saves
+                  </span>
+                )}
                 {isFetching && <Loader2 className="w-4 h-4 animate-spin text-blue-600" />}
               </div>
-              <p className="text-[11px] font-semibold text-slate-500 tabular-nums">
-                Showing {showingFrom}–{showingTo} of {totalCustomers} · Page {page} of {totalPages}
-              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {isAdmin && isInlineEditMode && (
+                  <>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+                      onClick={() => setShowCustomerCategoryPopup(true)}
+                      sx={{ borderRadius: 0, minHeight: 30, py: 0, px: 1.25, fontSize: '0.72rem', fontWeight: 600, borderColor: '#1565C0', color: '#1565C0', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      Category
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+                      onClick={() => setShowCustomerTypePopup(true)}
+                      sx={{ borderRadius: 0, minHeight: 30, py: 0, px: 1.25, fontSize: '0.72rem', fontWeight: 600, borderColor: '#0277BD', color: '#0277BD', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      Type
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 14 }} />}
+                      onClick={() => setShowCityPopup(true)}
+                      sx={{ borderRadius: 0, minHeight: 30, py: 0, px: 1.25, fontSize: '0.72rem', fontWeight: 600, borderColor: '#0F766E', color: '#0F766E', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      City
+                    </Button>
+                  </>
+                )}
+                {isAdmin && (
+                  <Button
+                    size="small"
+                    variant={isInlineEditMode ? 'contained' : 'outlined'}
+                    startIcon={isInlineEditMode ? <CheckIcon sx={{ fontSize: 15 }} /> : <EditIcon sx={{ fontSize: 15 }} />}
+                    onClick={() => setIsInlineEditMode((prev) => !prev)}
+                    sx={{
+                      borderRadius: 0,
+                      minHeight: 30,
+                      px: 1.5,
+                      fontSize: '0.75rem',
+                      fontWeight: 700,
+                      textTransform: 'none',
+                      ...(isInlineEditMode
+                        ? { bgcolor: '#15803D', color: '#FFFFFF', '&:hover': { bgcolor: '#166534' } }
+                        : { borderColor: '#1565C0', color: '#1565C0', bgcolor: '#FFFFFF', '&:hover': { bgcolor: '#EFF6FF', borderColor: '#0D47A1' } }),
+                    }}
+                  >
+                    {isInlineEditMode ? 'Done Editing' : 'Edit List'}
+                  </Button>
+                )}
+                <p className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                  Showing {showingFrom}–{showingTo} of {totalCustomers} · Page {page} of {totalPages}
+                </p>
+              </div>
             </div>
 
             <div className="overflow-hidden relative max-w-full" ref={tableRef}>
@@ -1287,7 +1408,24 @@ export default function CustomersPage() {
                       </td>
                     </tr>
                   ) : (
-                    customers.map((customer) => {
+                    customers.map((customer, rowIndex) => {
+                      if (isAdmin && isInlineEditMode) {
+                        return (
+                          <EditableCustomerRow
+                            key={customer.cus_id}
+                            customer={customer}
+                            rowIndex={rowIndex}
+                            customerCategories={customerCategories}
+                            customerTypes={customerTypes}
+                            cities={cities}
+                            onInlineSave={handleInlineSaveCustomer}
+                            onOpenLedger={handleOpenLedger}
+                            onEditModal={handleEditCustomer}
+                            onDelete={handleDeleteCustomer}
+                          />
+                        );
+                      }
+
                       const balanceMeta = getBalanceMeta(customer.cus_balance);
                       const typeTitle = getCustomerTypeTitle(customer.cus_type);
                       const categoryTitle = customer.customer_category?.cus_cat_title || customer.cus_category || '—';

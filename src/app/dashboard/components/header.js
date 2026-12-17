@@ -64,6 +64,7 @@ const QUICK_JUMP_ROUTES = [
   { label: 'Quotations', path: '/dashboard/quotations' },
   { label: 'Products & Inventory', path: '/dashboard/products' },
   { label: 'Categories', path: '/dashboard/categories' },
+  { label: 'Brands', path: '/dashboard/brands' },
   { label: 'Accounts / Customers', path: '/dashboard/customers' },
   { label: 'Payment Promises', path: '/dashboard/payment-promises' },
   { label: 'Ledger & Payments', path: '/dashboard/finance' },

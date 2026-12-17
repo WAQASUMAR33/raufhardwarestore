@@ -7,6 +7,7 @@ import AddCustomerSubCategoryModal from './AddCustomerSubCategoryModal';
 import AddProductModal from './AddProductModal';
 import AddCategoryModal from './AddCategoryModal';
 import AddSubCategoryModal from './AddSubCategoryModal';
+import AddBrandModal from './AddBrandModal';
 import QUICK_ADD_ROUTES from './routes';
 
 /**
@@ -39,6 +40,7 @@ export default function QuickAddModalsHost({
   onProductCreated,
   onCategoryCreated,
   onSubCategoryCreated,
+  onBrandCreated,
   routes = QUICK_ADD_ROUTES,
 }) {
   if (!quickAdd) return null;
@@ -116,6 +118,14 @@ export default function QuickAddModalsHost({
         onCategoryCreated={onCategoryCreated}
         onCreated={onSubCategoryCreated}
         managePageHref={routes.subCategories || QUICK_ADD_ROUTES.subCategories}
+      />
+
+      <AddBrandModal
+        open={quickAdd.isOpen('brand')}
+        onClose={() => quickAdd.close('brand')}
+        initialName={quickAdd.payload?.initialName || ''}
+        onCreated={onBrandCreated}
+        managePageHref={routes.brands || QUICK_ADD_ROUTES.brands}
       />
     </>
   );

@@ -1101,7 +1101,7 @@ export default function SaleCreateView() {
                                     e,
                                     pick,
                                     (val) => handleProductSelect(val),
-                                    () => document.querySelector('input[placeholder*="Select Store"]')
+                                    () => document.querySelector('#sale-qty-input')
                                   );
                                   return;
                                 }
@@ -1114,46 +1114,6 @@ export default function SaleCreateView() {
                       );
                     }}
                     disabled={products.length === 0}
-                  />
-                </Box>
-                <Box sx={SALE_ENTRY_CELL_SX}>
-                  <Typography sx={SALE_ENTRY_LABEL_SX}>
-                    SELECT STORE
-                  </Typography>
-                  <Autocomplete
-                    size="small"
-                    fullWidth
-                    sx={{ width: '100%', minWidth: 0 }}
-                    options={stores || []}
-                    getOptionLabel={(option) => option.store_name || ''}
-                    value={formSelectedStore ?? null}
-                    onChange={(event, newValue) => {
-                      setFormSelectedStore(newValue);
-                    }}
-                    isOptionEqualToValue={(option, value) => option.storeid === value?.storeid}
-                    autoSelect={true}
-                    autoHighlight={true}
-                    openOnFocus={true}
-                    selectOnFocus={true}
-                    onHighlightChange={(_, option) => {
-                      if (option) storeHighlightRef.current = option;
-                    }}
-                    onKeyDown={(e) => {
-                      commitDropdownOnTab(
-                        e,
-                        storeHighlightRef.current || formSelectedStore,
-                        (val) => setFormSelectedStore(val),
-                        () => document.querySelector('#sale-qty-input')
-                      );
-                    }}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        placeholder="Select Store"
-                        onFocus={(e) => e.target.select()}
-                        sx={{ ...SALE_ENTRY_CONTROL_SX, '& .MuiInputBase-input': { fontWeight: formSelectedStore ? 'bold' : 'normal' } }}
-                      />
-                    )}
                   />
                 </Box>
                 <Box sx={SALE_ENTRY_CELL_SX}>
@@ -1298,7 +1258,7 @@ export default function SaleCreateView() {
                 component={Paper}
                 data-grid-container="true"
                 onKeyDown={(e) =>
-                  handleGridKeyDown(e, ['size', 'quantity', 'rate'], {
+                  handleGridKeyDown(e, ['quantity', 'rate'], {
                     onReachEnd: focusScanner,
                   })
                 }
@@ -1306,21 +1266,19 @@ export default function SaleCreateView() {
               >
                 <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important' } }}>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white', width: 46 }}>S#</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Store</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Product</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Size / Spec</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Qty</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Sale Price</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white', textAlign: 'right' }}>Amount</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white', textAlign: 'center', width: 112 }}>Actions</TableCell>
+                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important', color: '#FFFFFF !important' } }}>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important', width: 46 }}>S#</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Product</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Qty</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Sale Price</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important', textAlign: 'right' }}>Amount</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important', textAlign: 'center', width: 112 }}>Actions</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {productTableData.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                        <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                           <Typography variant="body2" color="text.secondary">
                             No products added yet — scan a barcode (F2) or select a product above
                           </Typography>
@@ -1345,55 +1303,7 @@ export default function SaleCreateView() {
                             }}
                           >
                             <TableCell sx={{ py: 0.75, fontWeight: 'bold', color: 'text.secondary', fontSize: '0.8rem' }}>{index + 1}</TableCell>
-                            <TableCell sx={{ py: 0.75 }}>
-                              <Select
-                                size="small"
-                                value={product.storeid || ''}
-                                onFocus={() => setActiveRowId(product.id)}
-                                onChange={(e) => {
-                                  const s = stores.find(st => st.storeid === e.target.value);
-                                  setProductTableData(prev => prev.map(p =>
-                                    p.id === product.id ? { ...p, storeid: s?.storeid, store_name: s?.store_name } : p
-                                  ));
-                                }}
-                                sx={{ minWidth: 110, fontSize: '0.8125rem', bgcolor: 'rgba(255,255,255,0.88)', borderRadius: 0 }}
-                              >
-                                {stores.map(s => (
-                                  <MenuItem key={s.storeid} value={s.storeid}>{s.store_name}</MenuItem>
-                                ))}
-                              </Select>
-                            </TableCell>
                             <TableCell sx={{ py: 0.75, fontWeight: 700 }}>{product.pro_title}</TableCell>
-                            <TableCell sx={{ py: 0.75 }}>
-                              <TextField
-                                size="small"
-                                placeholder="Size"
-                                value={product.size ?? ''}
-                                onChange={(e) => {
-                                  const newSize = e.target.value;
-                                  setProductTableData((prev) =>
-                                    prev.map((p) =>
-                                      p.id === product.id ? { ...p, size: newSize } : p
-                                    )
-                                  );
-                                }}
-                                onFocus={(e) => {
-                                  setActiveRowId(product.id);
-                                  e.target.select();
-                                }}
-                                inputProps={{ ...gridNavProps(index, 'size') }}
-                                sx={{
-                                  width: 135,
-                                  '& .MuiOutlinedInput-root': { bgcolor: 'rgba(255,255,255,0.88)', borderRadius: 0 },
-                                  '& .MuiInputBase-input': {
-                                    padding: '4px 6px',
-                                    textAlign: 'left',
-                                    fontWeight: 600,
-                                    fontSize: '0.8125rem',
-                                  },
-                                }}
-                              />
-                            </TableCell>
                             <TableCell sx={{ py: 0.75 }}>
                               <TextField
                                 size="small"
@@ -1559,8 +1469,8 @@ export default function SaleCreateView() {
                       })
                     )}
                     {productTableData.length > 0 && (
-                      <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: 'white' } }}>
-                        <TableCell colSpan={4} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right' }}>
+                      <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: '#FFFFFF !important' } }}>
+                        <TableCell colSpan={2} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right', color: '#FFFFFF !important' }}>
                           Totals ({productTableData.length} items):
                         </TableCell>
                         <TableCell sx={{ py: 1.25, fontWeight: 800, textAlign: 'right', fontFamily: 'monospace' }}>

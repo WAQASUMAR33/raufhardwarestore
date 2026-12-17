@@ -190,3 +190,138 @@ export function buildReceiptNotesFooterHtml(brandingInput = null, { compact = fa
     : '';
   return `<div style="margin-top:${compact ? '8px' : '12px'};padding-top:${compact ? '6px' : '8px'};border-top:1px dashed #64748B;text-align:center;">${notesHtml}${footerHtml}</div>`;
 }
+
+/**
+ * Generates full Commercial Invoice HTML matching CommercialInvoiceDocument (split branding header,
+ * boxed customer & meta info, bordered hardware table without Store or Size/Spec, right summary box,
+ * and DB branding notes footer).
+ */
+export function buildCommercialInvoiceHtml({
+  brandingInput = null,
+  docTitle = 'Commercial Invoice',
+  copyLabel = 'OFFICE COPY',
+  badgeColor = '#1565C0',
+  customer = {},
+  meta = [],
+  items = [],
+  summaryRows = [],
+  notes = '',
+} = {}) {
+  const b = normalizeBranding(brandingInput || getActiveBranding());
+  const fmtMoney = (v) => {
+    const n = parseFloat(v || 0);
+    return Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
+  };
+  const fmtQty = (v) => {
+    const n = parseFloat(v || 0);
+    if (!Number.isFinite(n)) return '0';
+    return n % 1 === 0 ? String(n) : n.toFixed(2);
+  };
+
+  const extra = [];
+  if (b.email) extra.push(b.email);
+  if (b.website) extra.push(b.website);
+  if (b.ntn_no) extra.push(`NTN: ${b.ntn_no}`);
+  if (b.strn_no) extra.push(`STRN: ${b.strn_no}`);
+
+  const totalQty = items.reduce((s, it) => s + (parseFloat(it?.qty ?? 0) || 0), 0);
+  const itemsTotal = items.reduce((s, it) => s + (parseFloat(it?.amount ?? (parseFloat(it?.qty || 0) * parseFloat(it?.rate || 0))) || 0), 0);
+
+  const logoHtml = b.logo_url
+    ? `<img src="${escapeBrandingHtml(b.logo_url)}" alt="${escapeBrandingHtml(b.title)}" style="width:58px;height:58px;object-fit:contain;border:1px solid #E2E8F0;padding:3px;background:#fff;flex-shrink:0;" />`
+    : '';
+
+  const itemsHtml = items.length > 0
+    ? items.map((it, i) => {
+        const qty = parseFloat(it?.qty ?? 0) || 0;
+        const rate = parseFloat(it?.rate ?? 0) || 0;
+        const amt = it?.amount != null ? parseFloat(it.amount) : qty * rate;
+        return `<tr>
+          <td style="border:1px solid #0F172A;padding:6px 8px;text-align:center;font-weight:700;">${i + 1}</td>
+          <td style="border:1px solid #0F172A;padding:6px 8px;font-weight:600;">${escapeBrandingHtml(it?.name || 'Item')}</td>
+          <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;font-weight:700;">${fmtQty(qty)}${it?.unit ? ` <span style="font-size:11px;color:#475569;font-weight:500;">${escapeBrandingHtml(it.unit)}</span>` : ''}</td>
+          <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;">${fmtMoney(rate)}</td>
+          <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;font-weight:700;">${fmtMoney(amt)}</td>
+        </tr>`;
+      }).join('')
+    : `<tr><td colspan="5" style="border:1px solid #0F172A;padding:12px;text-align:center;color:#64748B;">No items</td></tr>`;
+
+  const metaHtml = meta.map((m, i) => `
+    <tr>
+      <td style="padding:2px 8px 2px 0;font-weight:800;white-space:nowrap;">${escapeBrandingHtml(m.label)}</td>
+      <td style="padding:2px 0;font-weight:${i === 0 ? 800 : 500};">${escapeBrandingHtml(m.value ?? '—')}</td>
+    </tr>`).join('');
+
+  const summaryHtml = summaryRows.map((row, idx) => {
+    const isLast = idx === summaryRows.length - 1;
+    const bg = row.highlight ? '#0F172A' : row.shaded ? '#F1F5F9' : '#FFFFFF';
+    const color = row.highlight ? '#FFFFFF' : (row.color || '#0F172A');
+    const fw = row.bold || row.highlight ? 800 : 600;
+    const valStr = typeof row.value === 'string' ? escapeBrandingHtml(row.value) : `${escapeBrandingHtml(row.prefix || '')}${fmtMoney(row.value)}`;
+    return `<tr style="background:${bg};color:${color};">
+      <td style="padding:6px 10px;font-weight:${fw};border-bottom:${isLast ? 'none' : '1px solid #CBD5E1'};">${escapeBrandingHtml(row.label)}</td>
+      <td style="padding:6px 10px;text-align:right;font-weight:${fw};border-bottom:${isLast ? 'none' : '1px solid #CBD5E1'};">${valStr}</td>
+    </tr>`;
+  }).join('');
+
+  return `
+    <div style="font-family:'Segoe UI',Arial,sans-serif;color:#0F172A;background:#FFFFFF;padding:18px;box-sizing:border-box;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding-bottom:12px;border-bottom:2px solid #0F172A;margin-bottom:14px;">
+        <div style="display:flex;align-items:flex-start;gap:12px;flex:1;">
+          ${logoHtml}
+          <div>
+            <div style="font-size:19px;font-weight:900;text-transform:uppercase;line-height:1.2;">${escapeBrandingHtml(b.title)}</div>
+            ${b.title_urdu ? `<div style="font-size:14px;font-weight:700;margin-top:2px;">${escapeBrandingHtml(b.title_urdu)}</div>` : ''}
+            ${b.subtitle ? `<div style="font-size:11px;font-weight:700;color:#334155;text-transform:uppercase;margin-top:1px;">${escapeBrandingHtml(b.subtitle)}</div>` : ''}
+            ${b.address ? `<div style="font-size:12px;color:#1E293B;margin-top:3px;">${escapeBrandingHtml(b.address)}</div>` : ''}
+            ${b.phonesLabel ? `<div style="font-size:12px;font-weight:700;margin-top:3px;">${escapeBrandingHtml(b.phonesLabel)}</div>` : ''}
+            ${extra.length > 0 ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeBrandingHtml(extra.join('  |  '))}</div>` : ''}
+          </div>
+        </div>
+        <div style="text-align:right;flex-shrink:0;">
+          <div style="font-size:19px;font-weight:900;font-style:italic;text-decoration:underline;text-underline-offset:4px;">${escapeBrandingHtml(docTitle)}</div>
+          ${copyLabel ? `<div style="display:inline-block;margin-top:8px;padding:4px 12px;background:${badgeColor};color:#FFFFFF;font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">${escapeBrandingHtml(copyLabel)}</div>` : ''}
+        </div>
+      </div>
+
+      <div style="display:flex;gap:12px;margin-bottom:14px;">
+        <div style="flex:1.35;border:1px solid #0F172A;padding:10px;font-size:12px;">
+          <table style="width:100%;border-collapse:collapse;">
+            <tr><td style="padding:2px 8px 2px 0;font-weight:800;width:85px;">CUSTOMER:</td><td style="padding:2px 0;font-weight:700;">${escapeBrandingHtml(customer?.name || 'Walk-in Customer')}</td></tr>
+            <tr><td style="padding:2px 8px 2px 0;font-weight:800;">PHONE:</td><td style="padding:2px 0;">${escapeBrandingHtml(customer?.phone || '—')}</td></tr>
+            <tr><td style="padding:2px 8px 2px 0;font-weight:800;">ADDRESS:</td><td style="padding:2px 0;">${escapeBrandingHtml(customer?.address || '—')}</td></tr>
+            ${notes || customer?.reference ? `<tr><td style="padding:2px 8px 2px 0;font-weight:800;">REMARKS:</td><td style="padding:2px 0;">${escapeBrandingHtml([customer?.reference, notes].filter(Boolean).join(' · '))}</td></tr>` : ''}
+          </table>
+        </div>
+        <div style="flex:1;border:1px solid #0F172A;padding:10px;font-size:12px;">
+          <table style="width:100%;border-collapse:collapse;">${metaHtml}</table>
+        </div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;border:1px solid #0F172A;font-size:12px;margin-bottom:14px;">
+        <thead>
+          <tr style="background:#F8FAFC;">
+            <th style="border:1px solid #0F172A;padding:7px 8px;width:40px;text-align:center;">#</th>
+            <th style="border:1px solid #0F172A;padding:7px 8px;text-align:left;">Item Name</th>
+            <th style="border:1px solid #0F172A;padding:7px 8px;width:82px;text-align:right;">Qty</th>
+            <th style="border:1px solid #0F172A;padding:7px 8px;width:96px;text-align:right;">Rate</th>
+            <th style="border:1px solid #0F172A;padding:7px 8px;width:112px;text-align:right;">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${itemsHtml}
+          <tr style="background:#F8FAFC;">
+            <td colspan="2" style="border:1px solid #0F172A;padding:6px 8px;text-align:right;font-weight:800;">Total (${items.length} ${items.length === 1 ? 'item' : 'items'}):</td>
+            <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;font-weight:800;">${fmtQty(totalQty)}</td>
+            <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;color:#64748B;">—</td>
+            <td style="border:1px solid #0F172A;padding:6px 8px;text-align:right;font-weight:900;">${fmtMoney(itemsTotal)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      ${summaryRows.length > 0 ? `<div style="display:flex;justify-content:flex-end;margin-bottom:12px;"><table style="width:300px;border-collapse:collapse;border:1px solid #0F172A;font-size:12px;"><tbody>${summaryHtml}</tbody></table></div>` : ''}
+
+      ${buildReceiptNotesFooterHtml(b)}
+    </div>
+  `;
+}

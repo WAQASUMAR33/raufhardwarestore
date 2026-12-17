@@ -22,7 +22,13 @@ import {
   CityFormDialog,
   ReceiptBrandingHeader,
   ReceiptNotesFooter,
+  CommercialInvoiceDocument,
 } from '@/components/shared';
+import {
+  handleGridKeyDown,
+  gridNavProps,
+  gridNumberWheelGuard,
+} from '@/lib/grid-keyboard-nav';
 import {
   getActiveBranding,
   buildReceiptHeaderHtml,
@@ -514,7 +520,7 @@ const SALE_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.35fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 0.7fr) 44px',
+    md: 'minmax(0, 2.8fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
@@ -1505,7 +1511,7 @@ function SalesPageContent() {
     setLoadedOrderId(null);
     setFormSelectedCustomer(null);
     setFormSelectedProduct(null);
-    setFormSelectedStore(null);
+    setFormSelectedStore(stores?.[0] || null);
     setProductTableData([]);
     setPaymentData({ ...EMPTY_PAYMENT_DATA });
     setBillType('BILL');
@@ -1779,8 +1785,9 @@ function SalesPageContent() {
       showSnackbar('Please select a product', 'error');
       return;
     }
-    if (!formSelectedStore) {
-      showSnackbar('Please select a store', 'error');
+    const effectiveStore = formSelectedStore || stores?.[0] || null;
+    if (!effectiveStore) {
+      showSnackbar('No store available. Please create a store first.', 'error');
       return;
     }
     if (productFormData.quantity <= 0) {
@@ -1797,8 +1804,8 @@ function SalesPageContent() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       pro_id: formSelectedProduct.pro_id,
       pro_title: formSelectedProduct.pro_title,
-      storeid: formSelectedStore.storeid,
-      store_name: formSelectedStore.store_name,
+      storeid: effectiveStore.storeid,
+      store_name: effectiveStore.store_name,
       quantity: productFormData.quantity,
       rate: productFormData.rate,
       amount: productFormData.amount,
@@ -5189,6 +5196,113 @@ function SalesPageContent() {
   // Current bill data for printing (from create view)
   const [currentBillData, setCurrentBillData] = useState(null);
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false);
+  const [receiptCopyType, setReceiptCopyType] = useState('OFFICE COPY');
+
+  const buildCommercialReceiptProps = (bill, copyType = receiptCopyType) => {
+    if (!bill) return null;
+    const isReturn = Boolean(bill.is_return || bill.bill_type === 'SALE_RETURN');
+    const details = bill.sale_details ? getSaleDetailsInAddOrder(bill.sale_details) : [];
+    const items = details.map((detail) => ({
+      name:
+        detail.product?.pro_title ||
+        detail.product?.pro_name ||
+        detail.product?.prod_name ||
+        detail.pro_title ||
+        detail.product_name ||
+        'N/A',
+      qty: parseFloat(detail.qnty || detail.return_quantity || 0),
+      rate: parseFloat(detail.unit_rate || 0),
+      amount: parseFloat(detail.total_amount || 0),
+    }));
+
+    const meta = [
+      { label: isReturn ? 'RET. NO.:' : 'INV. NO.:', value: getBillDisplayNo(bill) },
+      { label: 'DATE:', value: formatDatePK(bill?.created_at) || '—' },
+      { label: 'TIME:', value: formatTimePK(bill?.created_at) || '—' },
+      { label: 'CREATED BY:', value: getCreatedByName(bill, currentUser) || '—' },
+    ];
+    if (isReturn && (bill.actual_sale_id || bill.sale_id)) {
+      const origId = getLinkedOriginalSaleId(bill);
+      if (origId) meta.push({ label: 'ORIG. SALE:', value: `#${origId}` });
+    }
+    if (bill.reference) {
+      meta.push({ label: 'REF.:', value: bill.reference });
+    }
+
+    const summaryRows = [];
+    if (isReturn) {
+      const r = resolveSaleReturnReceiptAmounts(bill);
+      summaryRows.push({ label: 'Return Sub Total:', value: r.productTotal });
+      if (r.labour > 0) summaryRows.push({ label: 'Labour Deduction:', value: -r.labour });
+      if (r.shipping > 0) summaryRows.push({ label: 'Freight Deduction:', value: -r.shipping });
+      if (r.discount > 0) summaryRows.push({ label: 'Discount Deduction:', value: -r.discount });
+      summaryRows.push({ label: 'Net Return Amount:', value: r.netReturn, bold: true, highlight: true });
+      summaryRows.push({ label: 'Cash Refund:', value: r.cash });
+      if (r.bank > 0) {
+        summaryRows.push({ label: `${bill.bank_title || 'Bank'} Refund:`, value: r.bank });
+      }
+      if (r.accountAdjustment > 0.009) {
+        summaryRows.push({ label: 'Account Adjustment:', value: r.accountAdjustment, bold: true });
+      }
+      if (!isWalkinCustomer(bill.customer)) {
+        summaryRows.push({ label: 'Previous Balance:', value: r.prevBal });
+        summaryRows.push({ label: 'Closing Balance:', value: r.newBal, bold: true, highlight: true });
+      }
+    } else {
+      const labour = parseFloat(bill.labour_charges || bill.labour || 0);
+      const shipping = parseFloat(bill.shipping_amount || 0);
+      const discount = parseFloat(bill.discount || 0);
+      const totalAmt = parseFloat(bill.total_amount || 0);
+      const subTotal = totalAmt - labour - shipping + discount;
+      const payment = parseFloat(bill.payment || 0);
+
+      let cashAmount = 0;
+      let bankAmount = 0;
+      let bankName = 'Bank Payment';
+      if (Object.prototype.hasOwnProperty.call(bill, 'cash_payment') && Object.prototype.hasOwnProperty.call(bill, 'bank_payment')) {
+        cashAmount = parseFloat(bill.cash_payment || 0);
+        bankAmount = parseFloat(bill.bank_payment || 0);
+        bankName = bill.bank_title || bill.debit_account?.cus_name || 'Bank Payment';
+      } else if (bill.payment_type === 'CASH' || !bill.payment_type) {
+        cashAmount = payment;
+      } else {
+        bankAmount = payment;
+        bankName = bill.debit_account?.cus_name || 'Bank Payment';
+      }
+
+      summaryRows.push({ label: 'Sub Total:', value: subTotal });
+      if (discount > 0) summaryRows.push({ label: 'Discount:', value: -discount });
+      if (labour > 0) summaryRows.push({ label: 'Labour Charges:', value: labour });
+      if (shipping > 0) summaryRows.push({ label: 'Loader / Delivery:', value: shipping });
+      summaryRows.push({ label: 'Grand Total:', value: totalAmt, bold: true, highlight: true });
+      summaryRows.push({ label: 'Cash Paid:', value: cashAmount });
+      if (bankAmount > 0) summaryRows.push({ label: `${bankName}:`, value: bankAmount });
+      const currentDue = totalAmt - payment;
+      summaryRows.push({ label: 'Current Balance:', value: currentDue, bold: true });
+      if (!isWalkinCustomer(bill.customer)) {
+        const { prevBal, totalBal } = resolveSaleReceiptBalances(bill);
+        summaryRows.push({ label: 'Previous Balance:', value: prevBal });
+        summaryRows.push({ label: 'Total Balance:', value: totalBal, bold: true, highlight: true });
+      }
+    }
+
+    return {
+      docTitle: isReturn ? 'Sale Return Invoice' : 'Commercial Invoice',
+      copyLabel: copyType,
+      badgeColor: isReturn ? '#DC2626' : (copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0'),
+      customer: {
+        name: bill.customer?.cus_name || 'Walk-in Customer',
+        nameUrdu: bill.customer?.name_urdu || '',
+        phone: formatCustomerPhoneDisplay(bill.customer),
+        address: bill.customer?.cus_address || '',
+        reference: bill.reference || '',
+      },
+      meta,
+      items,
+      summaryRows,
+      notes: bill.notes || bill.reason || '',
+    };
+  };
 
   const resolveBillForActions = async (bill) => {
     if (!bill) return null;
@@ -6493,7 +6607,7 @@ function SalesPageContent() {
                                     e,
                                     pick,
                                     (val) => handleProductSelect(val),
-                                    () => document.querySelector('input[placeholder*="Select Store"]')
+                                    () => document.querySelector('#sale-qty-input')
                                   );
                                   return;
                                 }
@@ -6506,46 +6620,6 @@ function SalesPageContent() {
                       );
                     }}
                     disabled={products.length === 0}
-                  />
-                </Box>
-                <Box sx={SALE_ENTRY_CELL_SX}>
-                  <Typography sx={SALE_ENTRY_LABEL_SX}>
-                    SELECT STORE
-                  </Typography>
-                  <Autocomplete
-                    size="small"
-                    fullWidth
-                    sx={{ width: '100%', minWidth: 0 }}
-                    options={stores || []}
-                    getOptionLabel={(option) => option.store_name || ''}
-                    value={formSelectedStore ?? null}
-                    onChange={(event, newValue) => {
-                      setFormSelectedStore(newValue);
-                    }}
-                    isOptionEqualToValue={(option, value) => option.storeid === value?.storeid}
-                    autoSelect={true}
-                    autoHighlight={true}
-                    openOnFocus={true}
-                    selectOnFocus={true}
-                    onHighlightChange={(_, option) => {
-                      if (option) storeHighlightRef.current = option;
-                    }}
-                    onKeyDown={(e) => {
-                      commitDropdownOnTab(
-                        e,
-                        storeHighlightRef.current || formSelectedStore,
-                        (val) => setFormSelectedStore(val),
-                        () => document.querySelector('#sale-qty-input')
-                      );
-                    }}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        placeholder="Select Store"
-                        onFocus={(e) => e.target.select()}
-                        sx={{ ...SALE_ENTRY_CONTROL_SX, '& .MuiInputBase-input': { fontWeight: formSelectedStore ? 'bold' : 'normal' } }}
-                      />
-                    )}
                   />
                 </Box>
                 <Box sx={SALE_ENTRY_CELL_SX}>
@@ -6686,25 +6760,28 @@ function SalesPageContent() {
               </Box>
 
               {/* Product Table */}
-              <TableContainer component={Paper} sx={{ mb: 2, border: '1px solid #e9ecef' }}>
+              <TableContainer
+                component={Paper}
+                data-grid-container
+                onKeyDown={(e) => handleGridKeyDown(e, ['quantity', 'rate'])}
+                sx={{ mb: 2, border: '1px solid #e9ecef' }}
+              >
                 <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important' } }}>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>S. No</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Store</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Product</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Description</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Qty</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Sale Price</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Amount</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Move</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: 'white' }}>Delete</TableCell>
+                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important', color: '#FFFFFF !important' } }}>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>S. No</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Product</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Qty</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Sale Price</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Amount</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Move</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', py: 1, color: '#FFFFFF !important' }}>Delete</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
                     {productTableData.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                        <TableCell colSpan={7} align="center" sx={{ py: 4 }}>
                           <Typography variant="body2" color="text.secondary">
                             No products added yet
                           </Typography>
@@ -6731,48 +6808,7 @@ function SalesPageContent() {
                             }}
                           >
                             <TableCell sx={{ py: 1, fontWeight: 'bold', color: 'text.secondary', fontSize: '0.8rem' }}>{index + 1}</TableCell>
-                            <TableCell sx={{ py: 1 }}>
-                              <Select
-                                size="small"
-                                value={product.storeid || ''}
-                                onChange={(e) => {
-                                  const s = stores.find(st => st.storeid === e.target.value);
-                                  setProductTableData(prev => prev.map(p =>
-                                    p.id === product.id ? { ...p, storeid: s?.storeid, store_name: s?.store_name } : p
-                                  ));
-                                }}
-                                sx={{ minWidth: 110, fontSize: '0.85rem' }}
-                              >
-                                {stores.map(s => (
-                                  <MenuItem key={s.storeid} value={s.storeid}>{s.store_name}</MenuItem>
-                                ))}
-                              </Select>
-                            </TableCell>
                             <TableCell sx={{ py: 1, fontWeight: 700 }}>{product.pro_title}</TableCell>
-                            <TableCell sx={{ py: 1 }}>
-                              <TextField
-                                size="small"
-                                placeholder="Description"
-                                value={product.size || ''}
-                                onChange={(e) => {
-                                  const newSize = e.target.value;
-                                  setProductTableData((prev) =>
-                                    prev.map((p) =>
-                                      p.id === product.id ? { ...p, size: newSize } : p
-                                    )
-                                  );
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                sx={{
-                                  width: 150,
-                                  '& .MuiInputBase-input': {
-                                    padding: '4px 8px',
-                                    textAlign: 'left',
-                                    fontWeight: 'bold'
-                                  }
-                                }}
-                              />
-                            </TableCell>
                             <TableCell sx={{ py: 1 }}>
                               <TextField
                                 size="small"
@@ -6794,15 +6830,16 @@ function SalesPageContent() {
                                   }
                                 }}
                                 onFocus={(e) => e.target.select()}
+                                onWheel={gridNumberWheelGuard}
                                 sx={{
-                                  width: 80,
+                                  width: 85,
                                   '& .MuiInputBase-input': {
                                     padding: '4px 8px',
                                     textAlign: 'center',
                                     fontWeight: 'bold'
                                   }
                                 }}
-                                inputProps={{ min: 0.01, step: 'any' }}
+                                inputProps={{ min: 0.01, step: 'any', ...gridNavProps(index, 'quantity') }}
                               />
                             </TableCell>
                             <TableCell sx={{ py: 1, whiteSpace: 'normal', overflow: 'visible', verticalAlign: 'top' }}>
@@ -6833,8 +6870,9 @@ function SalesPageContent() {
                                         }
                                       }}
                                       onFocus={(e) => e.target.select()}
+                                      onWheel={gridNumberWheelGuard}
                                       sx={{
-                                        width: 100,
+                                        width: 105,
                                         '& .MuiInputBase-input': {
                                           padding: '4px 8px',
                                           textAlign: 'center',
@@ -6848,7 +6886,7 @@ function SalesPageContent() {
                                           }
                                         }
                                       }}
-                                      inputProps={{ min: 0, step: 'any' }}
+                                      inputProps={{ min: 0, step: 'any', ...gridNavProps(index, 'rate') }}
                                     />
                                     {belowCost ? (
                                       <Typography variant="caption" sx={{ color: '#dc2626', display: 'block', mt: 0.25, fontWeight: 600, whiteSpace: 'normal', lineHeight: 1.3 }}>
@@ -6902,11 +6940,11 @@ function SalesPageContent() {
                       })
                     )}
                     {productTableData.length > 0 && (
-                      <TableRow sx={{ bgcolor: '#2e7d32', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#2e7d32 !important' } }}>
-                        <TableCell colSpan={6} sx={{ py: 2, fontWeight: 'bold', textAlign: 'right', color: 'white' }}>
+                      <TableRow sx={{ bgcolor: '#2e7d32', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#2e7d32 !important', color: '#FFFFFF !important' } }}>
+                        <TableCell colSpan={4} sx={{ py: 2, fontWeight: 'bold', textAlign: 'right', color: '#FFFFFF !important' }}>
                           Total Amount:
                         </TableCell>
-                        <TableCell colSpan={2} sx={{ py: 2, fontWeight: 'bold', fontSize: '1.1rem', color: 'white' }} key={`table-total-${calculateTotalAmount()}-${transportOptions.length}`}>
+                        <TableCell colSpan={3} sx={{ py: 2, fontWeight: 'bold', fontSize: '1.1rem', color: '#FFFFFF !important' }} key={`table-total-${calculateTotalAmount()}-${transportOptions.length}`}>
                           {Number(calculateTotalAmount()).toFixed(0)}
                         </TableCell>
                       </TableRow>
@@ -8812,264 +8850,10 @@ function SalesPageContent() {
         currentBillData && (
           <Box sx={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '21cm', overflow: 'hidden' }}>
             {/* A4 Printable Container */}
-            <Box id="printable-invoice-a4" sx={{ width: '100%', bgcolor: '#ffffff', color: SALE_INVOICE_PRINT.bodyText, '& .MuiTypography-root': { color: SALE_INVOICE_PRINT.bodyText }, '& .MuiTableCell-root': { color: SALE_INVOICE_PRINT.bodyText } }}>
-              {/* Company Header */}
-              <ReceiptBrandingHeader
-                variant="a4"
-                docTitle={currentBillData?.is_return ? 'SALE RETURN INVOICE' : 'SALE INVOICE'}
-                docBadgeColor={currentBillData?.is_return ? '#991b1b' : '#0f172a'}
-                sx={{ borderTop: '4px solid #0f172a', borderBottom: '3px double #0f172a', mb: 1 }}
-              />
-
-              {/* Customer and Invoice Details */}
-              <Box sx={{ px: 3, pt: 1.25, pb: 2, borderBottom: '1.5px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
-                {/* Left Side: Customer Details */}
-                <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 3, alignItems: 'flex-start' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1.05rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {currentBillData.customer ? `${currentBillData.customer.cus_name}${currentBillData.customer.name_urdu ? ' ' + currentBillData.customer.name_urdu : ''}` : 'N/A'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Phone No:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatCustomerPhoneDisplay(currentBillData.customer)}
-                    </Typography>
-                  </Box>
-                  {currentBillData.customer?.cus_address && (
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Address:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {currentBillData.customer.cus_address}
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
-
-                {/* Right Side: Invoice Meta Details */}
-                <Box sx={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', ml: 'auto', pl: 3, alignItems: 'flex-end', textAlign: 'right' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Invoice No:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {getBillDisplayNo(currentBillData)}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>
-                      {currentBillData?.is_return ? 'Return ID:' : 'Sale ID:'}
-                    </Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {currentBillData?.is_return ? currentBillData.return_id : currentBillData.sale_id}
-                    </Typography>
-                  </Box>
-                  {currentBillData?.is_return && currentBillData.sale_id && (
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Sale ID:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {currentBillData.sale_id}
-                      </Typography>
-                    </Box>
-                  )}
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Date:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatDatePK(currentBillData?.created_at) || '—'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Time:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatTimePK(currentBillData?.created_at) || '—'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: currentBillData.reference ? 0.75 : 0, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Created By:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {getCreatedByName(currentBillData, currentUser)}
-                    </Typography>
-                  </Box>
-                  {currentBillData.reference && (
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Reference:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {currentBillData.reference}
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
-              </Box>
-
-              {/* Product Table */}
-              <Box sx={{ px: 3, py: 2 }}>
-                {(() => {
-                  const details = currentBillData?.sale_details ? getSaleDetailsInAddOrder(currentBillData.sale_details) : [];
-                  const hasAnySize = details.some(d => d.size && String(d.size).trim() !== '');
-                  const totalQty = details.reduce((sum, d) => sum + (parseFloat(d.qnty) || 0), 0);
-                  const totalItemAmt = details.reduce((sum, d) => sum + (parseFloat(d.total_amount) || 0), 0);
-                  return (
-                    <TableContainer component={Paper} variant="outlined" sx={{ mb: 2.5, border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', boxShadow: 'none' }}>
-                      <Table size="small" sx={{ tableLayout: 'fixed', width: '100%' }}>
-                        <TableHead>
-                          <TableRow sx={{ bgcolor: '#9e9e9e' }}>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '6%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">S#</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: hasAnySize ? '36%' : '50%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="left">Product Name</TableCell>
-                            {hasAnySize && (
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '20%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Description</TableCell>
-                            )}
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '12%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Qty</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Rate</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Amount</TableCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {details.length > 0 ? (
-                            <>
-                              {details.map((detail, index) => (
-                                <TableRow key={detail.sale_detail_id || index}>
-                                  <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{index + 1}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="left">{detail.product?.pro_title || detail.pro_title || 'N/A'}</TableCell>
-                                  {hasAnySize && (
-                                    <TableCell className="cell-normal" sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'normal !important', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="center">{String(detail.size ?? '').trim()}</TableCell>
-                                  )}
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(detail.qnty)}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(detail.unit_rate)}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtAmt(detail.total_amount)}</TableCell>
-                                </TableRow>
-                              ))}
-                              {/* Total Row */}
-                              <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                                <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="left">Total</TableCell>
-                                {hasAnySize && (
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                )}
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(totalQty)}</TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtAmt(totalItemAmt)}</TableCell>
-                              </TableRow>
-                            </>
-                          ) : (
-                            <TableRow>
-                              <TableCell colSpan={hasAnySize ? 6 : 5} align="center" sx={{ py: 4, color: '#64748b' }}>
-                                No items found
-                              </TableCell>
-                            </TableRow>
-                          )}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  );
-                })()}
-
-                {/* Payment Summary */}
-                <Box sx={{ mt: 2, width: '100%', display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-                  <Box sx={{ flex: '0 0 48%' }}>
-                    {!isWalkinCustomer(currentBillData.customer) && (() => {
-                      const { prevBal, currentDue, totalBal } = resolveSaleReceiptBalances(currentBillData);
-                      return (
-                        <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', width: '100%', boxShadow: 'none' }}>
-                          <Table size="small">
-                            <TableBody>
-                              <TableRow>
-                                <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>سابقہ بقایا</TableCell>
-                                <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                  {fmtAmt(prevBal)}
-                                </TableCell>
-                              </TableRow>
-                              <TableRow>
-                                <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>موجوده بقايا</TableCell>
-                                <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                  {fmtAmt(currentDue)}
-                                </TableCell>
-                              </TableRow>
-                              <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                                <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.65, borderRight: '1px solid #ffffff', color: '#000000 !important', fontSize: '0.875rem' }}>كل بقايا</TableCell>
-                                <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.65, color: '#000000 !important', fontSize: '0.9rem' }}>
-                                  {fmtAmt(totalBal)}
-                                </TableCell>
-                              </TableRow>
-                            </TableBody>
-                          </Table>
-                        </TableContainer>
-                      );
-                    })()}
-                    {(currentBillData.notes || currentBillData.reference) && (
-                      <Box sx={{ mt: 1, p: 1.25, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 0 }}>
-                        <Typography variant="body2" sx={{ fontSize: '0.85rem', color: '#000000', fontWeight: 'bold' }}>
-                          <strong style={{ color: '#000000' }}>Notes:</strong> {currentBillData.notes || currentBillData.reference}
-                        </Typography>
-                      </Box>
-                    )}
-                  </Box>
-                  <Box sx={{ flex: '0 0 48%', display: 'flex', justifyContent: 'flex-end' }}>
-                    <TableContainer component={Paper} variant="outlined" sx={{ border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', width: '100%', maxWidth: '100%', boxShadow: 'none' }}>
-                      <Table size="small">
-                        <TableBody>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>رقم بل</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(parseFloat(currentBillData.total_amount || 0) - parseFloat(currentBillData.labour_charges || currentBillData.labour || 0) - parseFloat(currentBillData.shipping_amount || 0) + parseFloat(currentBillData.discount || 0))}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>مزدوری</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(currentBillData.labour_charges || currentBillData.labour)}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>کرایہ</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(currentBillData.shipping_amount)}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>رعایت</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(currentBillData.discount)}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #ffffff', borderBottom: '1px solid #e0e0e0', fontSize: '0.875rem', color: '#000000 !important' }}>كل رقم</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontSize: '0.875rem', color: '#000000 !important' }}>
-                              {fmtAmt(currentBillData.total_amount)}
-                            </TableCell>
-                          </TableRow>
-                          {/* Always show cash payment */}
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>نقد كيش</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(currentBillData.cash_payment)}
-                            </TableCell>
-                          </TableRow>
-                          {/* Show bank payment with account name if bank payment exists */}
-                          {currentBillData.bank_payment > 0 && (
-                            <TableRow>
-                              <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>
-                                {currentBillData.bank_title || 'بینک'}
-                              </TableCell>
-                              <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                {fmtAmt(currentBillData.bank_payment)}
-                              </TableCell>
-                            </TableRow>
-                          )}
-
-                          <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.65, borderRight: '1px solid #ffffff', fontSize: '0.875rem', color: '#000000 !important' }}>بقايا رقم</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.65, fontSize: '0.9rem', color: '#000000 !important' }}>
-                              {fmtAmt(parseFloat(currentBillData.total_amount || 0) - parseFloat(currentBillData.payment || 0))}
-                            </TableCell>
-                          </TableRow>
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  </Box>
-                </Box>
-              </Box>
-              <ReceiptNotesFooter variant="a4" sx={{ px: 2, pb: 2 }} />
-            </Box>
-
+            <CommercialInvoiceDocument
+              id="printable-invoice-a4"
+              {...buildCommercialReceiptProps(currentBillData, receiptCopyType)}
+            />
           </Box>
         )
       }
@@ -9231,367 +9015,29 @@ function SalesPageContent() {
                 <ReceiptNotesFooter variant="thermal" />
               </Box>
 
-              <Box id="receipt-preview" className="thermal-receipt" sx={{ width: '100%', bgcolor: 'white', p: 3, color: '#000' }}>
-                {/* Company Header */}
-                <ReceiptBrandingHeader
-                  variant="a4"
-                  docTitle={currentBillData?.is_return ? 'SALE RETURN INVOICE' : 'SALE INVOICE'}
-                  docBadgeColor={currentBillData?.is_return ? '#991b1b' : '#0f172a'}
-                  sx={{ borderTop: '4px solid #0f172a', borderBottom: '3px double #0f172a', mb: 1 }}
-                />
-
-                {/* Customer and Invoice Details */}
-                <Box sx={{ px: 2, pt: 1.25, pb: 2, borderBottom: '1.5px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
-                  {/* Left Side: Customer Details */}
-                  <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 2, alignItems: 'flex-start' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {currentBillData.customer ? `${currentBillData.customer.cus_name}${currentBillData.customer.name_urdu ? ' ' + currentBillData.customer.name_urdu : ''}` : 'N/A'}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Phone No:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {formatCustomerPhoneDisplay(currentBillData.customer)}
-                      </Typography>
-                    </Box>
-                    {currentBillData.customer?.cus_address && (
-                      <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'nowrap' }}>
-                        <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Address:</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                          {currentBillData.customer.cus_address}
-                        </Typography>
-                      </Box>
-                    )}
-                  </Box>
-
-                  {/* Right Side: Invoice Meta Details */}
-                  <Box sx={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', ml: 'auto', pl: 2, alignItems: 'flex-end', textAlign: 'right' }}>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Invoice No:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {getBillDisplayNo(currentBillData)}
-                      </Typography>
-                    </Box>
-                    {getLinkedOriginalSaleId(currentBillData) && (
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                        <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Original Sale:</Typography>
-                        <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                          #{getLinkedOriginalSaleId(currentBillData)}
-                        </Typography>
-                        <Button
-                          size="small"
-                          variant="outlined"
-                          startIcon={<VisibilityIcon sx={{ fontSize: 16 }} />}
-                          onClick={() => handleViewOriginalSaleFromReturn(currentBillData)}
-                          sx={{ py: 0.25, px: 1, minWidth: 0, fontSize: '0.75rem', textTransform: 'none' }}
-                          className="no-print"
-                        >
-                          View invoice
-                        </Button>
-                      </Box>
-                    )}
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Date:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {formatDatePK(currentBillData?.created_at) || '—'}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Time:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {formatTimePK(currentBillData?.created_at) || '—'}
-                      </Typography>
-                    </Box>
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Created By:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {getCreatedByName(currentBillData, currentUser)}
-                      </Typography>
-                    </Box>
-                  </Box>
-                </Box>
-
-                {/* Product Table */}
-                <Box sx={{ px: 2, py: 2 }}>
-                  {(() => {
-                    const details = currentBillData?.sale_details ? getSaleDetailsInAddOrder(currentBillData.sale_details) : [];
-                    const hasAnySize = details.some(d => d.size && String(d.size).trim() !== '');
-                    const totalQty = details.reduce((sum, d) => sum + (parseFloat(d.qnty) || 0), 0);
-                    const totalItemAmt = details.reduce((sum, d) => sum + (parseFloat(d.total_amount) || 0), 0);
-                    return (
-                      <TableContainer component={Paper} variant="outlined" sx={{ mb: 2.5, border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', boxShadow: 'none' }}>
-                        <Table size="small" sx={{ tableLayout: 'fixed', width: '100%' }}>
-                          <TableHead>
-                            <TableRow sx={{ bgcolor: '#9e9e9e' }}>
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '6%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">S#</TableCell>
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: hasAnySize ? '36%' : '50%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="left">Product Name</TableCell>
-                              {hasAnySize && (
-                                <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '20%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Description</TableCell>
-                              )}
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '12%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Qty</TableCell>
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Rate</TableCell>
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Amount</TableCell>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {details.length > 0 ? (
-                              <>
-                                {details.map((detail, index) => (
-                                  <TableRow key={detail.sale_detail_id || index}>
-                                    <TableCell sx={{ px: 0.75, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{index + 1}</TableCell>
-                                    <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="left">{detail.product?.pro_title || detail.pro_title || 'N/A'}</TableCell>
-                                    {hasAnySize && (
-                                      <TableCell className="cell-normal" sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'normal !important', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="center">{String(detail.size ?? '').trim()}</TableCell>
-                                    )}
-                                    <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(detail.qnty)}</TableCell>
-                                    <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(detail.unit_rate)}</TableCell>
-                                    <TableCell sx={{ px: 1, py: 0.75, borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtAmt(detail.total_amount)}</TableCell>
-                                  </TableRow>
-                                ))}
-                                {/* Total Row */}
-                                <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                                  <TableCell sx={{ px: 0.75, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                  <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="left">Total</TableCell>
-                                  {hasAnySize && (
-                                    <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                  )}
-                                  <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtRateQty(totalQty)}</TableCell>
-                                  <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                  <TableCell sx={{ px: 1, py: 0.75, fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{fmtAmt(totalItemAmt)}</TableCell>
-                                </TableRow>
-                              </>
-                            ) : (
-                              <TableRow>
-                                <TableCell colSpan={hasAnySize ? 6 : 5} align="center" sx={{ py: 4, color: '#64748b' }}>
-                                  No items found
-                                </TableCell>
-                              </TableRow>
-                            )}
-                          </TableBody>
-                        </Table>
-                      </TableContainer>
-                    );
-                  })()}
-
-                  {/* Payment Summary */}
-                  <Box sx={{ mt: 2, width: '100%', display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-                    <Box sx={{ flex: '0 0 48%' }}>
-                      {(currentBillData?.is_return || !isWalkinCustomer(currentBillData?.customer)) && (
-                        <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, border: '1px solid #000', width: '100%' }}>
-                          <Table size="small">
-                            <TableBody>
-                              {currentBillData?.is_return ? (
-                                (() => {
-                                  const r = resolveSaleReturnReceiptAmounts(currentBillData);
-                                  return (
-                                    <>
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>منسوخ کردہ رقم</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>{fmtAmt(r.productTotal)}</TableCell>
-                                      </TableRow>
-                                      {r.discount > 0 && (
-                                        <TableRow>
-                                          <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>رعایت</TableCell>
-                                          <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>-{fmtAmt(r.discount)}</TableCell>
-                                        </TableRow>
-                                      )}
-                                      {r.labour > 0 && (
-                                        <TableRow>
-                                          <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>مزدوری</TableCell>
-                                          <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>-{fmtAmt(r.labour)}</TableCell>
-                                        </TableRow>
-                                      )}
-                                      {r.shipping > 0 && (
-                                        <TableRow>
-                                          <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>کرایہ</TableCell>
-                                          <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>-{fmtAmt(r.shipping)}</TableCell>
-                                        </TableRow>
-                                      )}
-                                      <TableRow sx={{ bgcolor: '#e8f5e9' }}>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>کل منسوخی</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: '#2e7d32' }}>
-                                          {fmtAmt(r.netReturn)}
-                                        </TableCell>
-                                      </TableRow>
-                                      <TableRow sx={{ bgcolor: '#ffe0b2' }}>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>نقد/بینک واپسی</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: '#e65100', fontSize: '1rem' }}>{fmtAmt(r.totalRefund)}</TableCell>
-                                      </TableRow>
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>سابقہ بقایا</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>{fmtAmt(r.prevBal)}</TableCell>
-                                      </TableRow>
-                                      <TableRow sx={{ bgcolor: SALE_INVOICE_PRINT.balanceTotalBg }}>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: SALE_INVOICE_PRINT.balanceTotalText }}>موجودہ بقایا</TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: SALE_INVOICE_PRINT.balanceTotalText }}>{fmtAmt(r.newBal)}</TableCell>
-                                      </TableRow>
-                                    </>
-                                  );
-                                })()
-                              ) : (() => {
-                                const { prevBal, currentDue, totalBal } = resolveSaleReceiptBalances(currentBillData);
-                                return (
-                                  <>
-                                    <TableRow>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>سابقہ بقایا</TableCell>
-                                      <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>
-                                        {fmtAmt(prevBal)}
-                                      </TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>موجوده بقايا</TableCell>
-                                      <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}` }}>
-                                        {fmtAmt(currentDue)}
-                                      </TableCell>
-                                    </TableRow>
-                                    <TableRow sx={{ bgcolor: SALE_INVOICE_PRINT.balanceTotalBg }}>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: SALE_INVOICE_PRINT.balanceTotalText }}>كل بقايا</TableCell>
-                                      <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, color: SALE_INVOICE_PRINT.balanceTotalText }}>
-                                        {fmtAmt(totalBal)}
-                                      </TableCell>
-                                    </TableRow>
-                                  </>
-                                );
-                              })()}
-                            </TableBody>
-                          </Table>
-                        </TableContainer>
-                      )}
-                      {(currentBillData.notes || currentBillData.reference) && (
-                        <Box sx={{ mt: 1 }}>
-                          <Typography variant="body2" sx={{ fontSize: '0.875rem' }}>
-                            <strong>تبصرے:</strong> {currentBillData.notes || currentBillData.reference}
-                          </Typography>
-                        </Box>
-                      )}
-                    </Box>
-                    <Box sx={{ flex: '0 0 48%', display: 'flex', justifyContent: 'flex-end' }}>
-                      <TableContainer component={Paper} variant="outlined" sx={{ border: '1px solid #000', width: '100%', maxWidth: '100%' }}>
-                        <Table size="small">
-                          <TableBody>
-                            {currentBillData?.is_return ? (
-                              (() => {
-                                const r = resolveSaleReturnReceiptAmounts(currentBillData);
-                                const accountLabel =
-                                  r.accountAdjustment > 0.009
-                                    ? r.cashBankRefund > 0
-                                      ? 'باقی (کھاتے میں کٹوتی)'
-                                      : 'کھاتے میں کٹوتی'
-                                    : 'باقی واپسی';
-                                return (
-                                  <>
-                                    <TableRow>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>رقم بل</TableCell>
-                                      <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>{fmtAmt(r.productTotal)}</TableCell>
-                                    </TableRow>
-                                    {r.labour > 0 && (
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>مزدوری</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>-{fmtAmt(r.labour)}</TableCell>
-                                      </TableRow>
-                                    )}
-                                    {r.shipping > 0 && (
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>کرایہ</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>-{fmtAmt(r.shipping)}</TableCell>
-                                      </TableRow>
-                                    )}
-                                    {r.discount > 0 && (
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>رعایت</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>-{fmtAmt(r.discount)}</TableCell>
-                                      </TableRow>
-                                    )}
-                                    <TableRow sx={{ bgcolor: SALE_INVOICE_PRINT.grandTotalBg }}>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem', color: SALE_INVOICE_PRINT.bodyText }}>کل واپسی رقم</TableCell>
-                                      <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem', color: SALE_INVOICE_PRINT.bodyText }}>{fmtAmt(r.netReturn)}</TableCell>
-                                    </TableRow>
-                                    <TableRow>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>نقد</TableCell>
-                                      <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>{fmtAmt(r.cash)}</TableCell>
-                                    </TableRow>
-                                    {r.bank > 0 && (
-                                      <TableRow>
-                                        <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>{currentBillData.bank_title || 'بینک ادائیگی'}</TableCell>
-                                        <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>{fmtAmt(r.bank)}</TableCell>
-                                      </TableRow>
-                                    )}
-                                    <TableRow sx={{ bgcolor: r.accountAdjustment > 0.009 ? '#ffe0b2' : '#e8f5e9' }}>
-                                      <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>{accountLabel}</TableCell>
-                                      <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem', color: r.accountAdjustment > 0.009 ? '#e65100' : '#2e7d32' }}>{fmtAmt(r.accountAdjustment)}</TableCell>
-                                    </TableRow>
-                                  </>
-                                );
-                              })()
-                            ) : (
-                              // ── REGULAR SALE right panel ──
-                              <>
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>رقم بل</TableCell>
-                                  <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                    {fmtAmt(parseFloat(currentBillData.total_amount || 0) - parseFloat(currentBillData.labour_charges || currentBillData.labour || 0) - parseFloat(currentBillData.shipping_amount || 0) + parseFloat(currentBillData.discount || 0))}
-                                  </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>مزدوری</TableCell>
-                                  <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                    {fmtAmt(currentBillData.labour_charges || currentBillData.labour)}
-                                  </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>کرایہ</TableCell>
-                                  <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                    {fmtAmt(currentBillData.shipping_amount)}
-                                  </TableCell>
-                                </TableRow>
-                                {parseFloat(currentBillData.discount || 0) > 0 && (
-                                  <TableRow>
-                                    <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>رعایت</TableCell>
-                                    <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                      {fmtAmt(currentBillData.discount)}
-                                    </TableCell>
-                                  </TableRow>
-                                )}
-                                <TableRow sx={{ bgcolor: SALE_INVOICE_PRINT.grandTotalBg }}>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem', color: SALE_INVOICE_PRINT.bodyText }}>كل رقم</TableCell>
-                                  <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem', color: SALE_INVOICE_PRINT.bodyText }}>
-                                    {fmtAmt(currentBillData.total_amount)}
-                                  </TableCell>
-                                </TableRow>
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>نقد كيش</TableCell>
-                                  <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                    {fmtAmt(currentBillData.cash_payment)}
-                                  </TableCell>
-                                </TableRow>
-                                {currentBillData.bank_payment > 0 && (
-                                  <TableRow>
-                                    <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                      {currentBillData.bank_title || 'بینک'}
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                      {fmtAmt(currentBillData.bank_payment)}
-                                    </TableCell>
-                                  </TableRow>
-                                )}
-                                <TableRow sx={{ bgcolor: '#d0d0d0' }}>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>بقايا رقم</TableCell>
-                                  <TableCell align="right" sx={{ fontWeight: 'bold', px: 1, py: 0.5, border: `1px solid ${SALE_INVOICE_PRINT.border}`, fontSize: '0.875rem' }}>
-                                    {fmtAmt(parseFloat(currentBillData.total_amount || 0) - parseFloat(currentBillData.payment || 0))}
-                                  </TableCell>
-                                </TableRow>
-                              </>
-                            )}
-                          </TableBody>
-                        </Table>
-                      </TableContainer>
-                    </Box>
-                  </Box>
-                </Box>
-                <ReceiptNotesFooter variant="a4" sx={{ mt: 2 }} />
+              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('OFFICE COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
+                >
+                  Office Copy
+                </Button>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
+                >
+                  Customer Copy
+                </Button>
               </Box>
+              <CommercialInvoiceDocument
+                id="receipt-preview"
+                className="thermal-receipt"
+                {...buildCommercialReceiptProps(currentBillData, receiptCopyType)}
+              />
             </>
           )}
         </DialogContent>
@@ -9870,301 +9316,30 @@ function SalesPageContent() {
         </DialogTitle>
         <DialogContent sx={{ p: 0, bgcolor: 'white' }}>
           {selectedBill && (
-            <Box id="printable-invoice" sx={{ width: '100%', bgcolor: '#ffffff', color: SALE_INVOICE_PRINT.bodyText, p: 2, '& .MuiTypography-root': { color: SALE_INVOICE_PRINT.bodyText }, '& .MuiTableCell-root': { color: SALE_INVOICE_PRINT.bodyText } }}>
-              {/* Company Header */}
-              <ReceiptBrandingHeader
-                variant="a4"
-                docTitle={(selectedBill?.is_return || selectedBill?.bill_type === 'SALE_RETURN') ? 'SALE RETURN INVOICE' : 'SALE INVOICE'}
-                docBadgeColor={(selectedBill?.is_return || selectedBill?.bill_type === 'SALE_RETURN') ? '#991b1b' : '#0f172a'}
-                sx={{ borderTop: '4px solid #0f172a', borderBottom: '3px double #0f172a', mb: 1 }}
+            <>
+              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('OFFICE COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
+                >
+                  Office Copy
+                </Button>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
+                >
+                  Customer Copy
+                </Button>
+              </Box>
+              <CommercialInvoiceDocument
+                id="printable-invoice"
+                {...buildCommercialReceiptProps(selectedBill, receiptCopyType)}
               />
-
-              {/* Customer and Invoice Details */}
-              <Box sx={{ px: 3, pt: 1.25, pb: 2, borderBottom: '1.5px solid #cbd5e1', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', mb: 2 }}>
-                {/* Left Side: Customer Details */}
-                <Box sx={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', pr: 3, alignItems: 'flex-start' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Customer Name:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '1.05rem', color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {selectedBill.customer ? `${selectedBill.customer.cus_name}${selectedBill.customer.name_urdu ? ' ' + selectedBill.customer.name_urdu : ''}` : 'N/A'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, mb: 0.75, flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Phone No:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatCustomerPhoneDisplay(selectedBill.customer)}
-                    </Typography>
-                  </Box>
-                  {selectedBill.customer?.cus_address && (
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 1, flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Address:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {selectedBill.customer.cus_address}
-                      </Typography>
-                    </Box>
-                  )}
-                </Box>
-
-                {/* Right Side: Invoice Meta Details */}
-                <Box sx={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', ml: 'auto', pl: 3, alignItems: 'flex-end', textAlign: 'right' }}>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Invoice No:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {getBillDisplayNo(selectedBill)}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>
-                      {selectedBill?.is_return || selectedBill?.bill_type === 'SALE_RETURN' ? 'Return ID:' : 'Sale ID:'}
-                    </Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {selectedBill?.is_return || selectedBill?.bill_type === 'SALE_RETURN' ? selectedBill.return_id : selectedBill.sale_id}
-                    </Typography>
-                  </Box>
-                  {(selectedBill?.is_return || selectedBill?.bill_type === 'SALE_RETURN') && selectedBill.sale_id && (
-                    <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                      <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Sale ID:</Typography>
-                      <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                        {selectedBill.sale_id}
-                      </Typography>
-                    </Box>
-                  )}
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Date:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatDatePK(selectedBill?.created_at) || '—'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, mb: 0.75, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Time:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {formatTimePK(selectedBill?.created_at) || '—'}
-                    </Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', alignItems: 'baseline', justifyContent: 'flex-end', gap: 1, width: '100%', flexWrap: 'nowrap' }}>
-                    <Typography variant="body2" sx={{ color: '#475569', fontWeight: 600, flexShrink: 0, whiteSpace: 'nowrap' }}>Created By:</Typography>
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: '#0f172a', whiteSpace: 'nowrap' }}>
-                      {getCreatedByName(selectedBill, currentUser)}
-                    </Typography>
-                  </Box>
-                </Box>
-              </Box>
-
-              {/* Product Table and Payment Summary - Full Width */}
-              <Box sx={{ px: 3, py: 2 }}>
-                {/* Product Details Table - Full Width */}
-                {(() => {
-                  const details = selectedBill?.sale_details ? getSaleDetailsInAddOrder(selectedBill.sale_details) : [];
-                  const hasAnySize = details.some(d => d.size && String(d.size).trim() !== '');
-                  const totalQty = details.reduce((sum, d) => sum + (parseFloat(d.qnty) || 0), 0);
-                  const totalItemAmt = details.reduce((sum, d) => sum + (parseFloat(d.total_amount) || 0), 0);
-                  return (
-                    <TableContainer component={Paper} variant="outlined" sx={{ mb: 2.5, border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', boxShadow: 'none' }}>
-                      <Table size="small" sx={{ tableLayout: 'fixed', width: '100%' }}>
-                        <TableHead>
-                          <TableRow sx={{ bgcolor: '#9e9e9e' }}>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '6%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">S#</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: hasAnySize ? '36%' : '50%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="left">Product Name</TableCell>
-                            {hasAnySize && (
-                              <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '20%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Description</TableCell>
-                            )}
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '12%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Qty</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderRight: '1px solid #ffffff', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Rate</TableCell>
-                            <TableCell sx={{ fontWeight: 'bold', color: '#000000 !important', py: 0.85, px: 1, fontSize: '0.875rem', width: '13%', borderBottom: '1px solid #cbd5e1', verticalAlign: 'middle' }} align="center">Amount</TableCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
-                          {details.length > 0 ? (
-                            <>
-                              {details.map((detail, index) => (
-                                <TableRow key={detail.sale_detail_id || index}>
-                                  <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{index + 1}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="left">{detail.product?.pro_title || detail.product?.pro_name || detail.product?.prod_name || detail.pro_title || 'N/A'}</TableCell>
-                                  {hasAnySize && (
-                                    <TableCell className="cell-normal" sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.9rem', fontWeight: 'normal !important', color: '#000000', wordBreak: 'break-word', whiteSpace: 'pre-wrap', verticalAlign: 'middle' }} align="center">{String(detail.size ?? '').trim()}</TableCell>
-                                  )}
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{detail.qnty || 0}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{parseFloat(detail.unit_rate || 0).toFixed(2)}</TableCell>
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderBottom: '1px solid #e0e0e0', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{parseFloat(detail.total_amount || 0).toFixed(0)}</TableCell>
-                                </TableRow>
-                              ))}
-                              {/* Total Row */}
-                              <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                                <TableCell sx={{ px: 1, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="left">Total</TableCell>
-                                {hasAnySize && (
-                                  <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                )}
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{totalQty}</TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, borderRight: '1px solid #ffffff', fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center"></TableCell>
-                                <TableCell sx={{ px: 1.25, py: 0.75, fontSize: '0.95rem', fontWeight: 'bold', color: '#000000', verticalAlign: 'middle' }} align="center">{parseFloat(totalItemAmt || 0).toFixed(0)}</TableCell>
-                              </TableRow>
-                            </>
-                          ) : (
-                            <TableRow>
-                              <TableCell colSpan={hasAnySize ? 6 : 5} align="center" sx={{ py: 4, color: '#64748b' }}>
-                                No items found
-                              </TableCell>
-                            </TableRow>
-                          )}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  );
-                })()}
-
-                {/* Payment Summary - Below Product Details */}
-                <Box sx={{ mt: 2, width: '100%', display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-                  {/* Left Side - Balance Section */}
-                  <Box sx={{ flex: '0 0 48%' }}>
-                    {!isWalkinCustomer(selectedBill?.customer) && (() => {
-                      const prevBalance = parseFloat(selectedBill.previous_balance || 0);
-                      const currentBillAmount = parseFloat(selectedBill.total_amount || 0);
-                      const payment = parseFloat(selectedBill.payment || 0);
-                      const totalBalance = prevBalance + currentBillAmount - payment;
-
-                      return (
-                        <TableContainer component={Paper} variant="outlined" sx={{ mb: 2, border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', width: '100%', boxShadow: 'none' }}>
-                          <Table size="small">
-                            <TableBody>
-                              {prevBalance > 0 && (
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>سابقہ بقایا</TableCell>
-                                  <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                    {fmtAmt(prevBalance)}
-                                  </TableCell>
-                                </TableRow>
-                              )}
-                              <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                                <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.65, borderRight: '1px solid #ffffff', color: '#000000 !important', fontSize: '0.875rem' }}>كل بقايا</TableCell>
-                                <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.65, color: '#000000 !important', fontSize: '0.9rem' }}>
-                                  {fmtAmt(totalBalance)}
-                                </TableCell>
-                              </TableRow>
-                            </TableBody>
-                          </Table>
-                        </TableContainer>
-                      );
-                    })()}
-
-                    {/* Notes Section */}
-                    {(selectedBill.notes || selectedBill.reference) && (
-                      <Box sx={{ mt: 1, p: 1.25, bgcolor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 0 }}>
-                        <Typography variant="body2" sx={{ fontSize: '0.85rem', color: '#000000', fontWeight: 'bold' }}>
-                          <strong style={{ color: '#000000' }}>Notes:</strong> {selectedBill.notes || selectedBill.reference}
-                        </Typography>
-                      </Box>
-                    )}
-                  </Box>
-
-                  {/* Right Side - Payment Summary */}
-                  <Box sx={{ flex: '0 0 48%', display: 'flex', justifyContent: 'flex-end' }}>
-                    <TableContainer component={Paper} variant="outlined" sx={{ border: '1px solid #cbd5e1', borderRadius: 0, overflow: 'hidden', width: '100%', maxWidth: '100%', boxShadow: 'none' }}>
-                      <Table size="small">
-                        <TableBody>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>رقم بل</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(parseFloat(selectedBill.total_amount || 0) - parseFloat(selectedBill.labour_charges || 0) - parseFloat(selectedBill.shipping_amount || 0) + parseFloat(selectedBill.discount || 0))}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>مزدوری</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(selectedBill.labour_charges)}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>کرایہ</TableCell>
-                            <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                              {fmtAmt(selectedBill.shipping_amount)}
-                            </TableCell>
-                          </TableRow>
-                          <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #ffffff', borderBottom: '1px solid #e0e0e0', fontSize: '0.875rem', color: '#000000 !important' }}>كل رقم</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontSize: '0.875rem', color: '#000000 !important' }}>
-                              {fmtAmt(selectedBill.total_amount)}
-                            </TableCell>
-                          </TableRow>
-                          {/* Show payment details - use cash_payment and bank_payment fields */}
-                          {(() => {
-                            console.log('Receipt - Payment Details:', {
-                              has_cash_payment: selectedBill.hasOwnProperty('cash_payment'),
-                              has_bank_payment: selectedBill.hasOwnProperty('bank_payment'),
-                              has_bank_title: selectedBill.hasOwnProperty('bank_title'),
-                              cash_payment: selectedBill.cash_payment,
-                              bank_payment: selectedBill.bank_payment,
-                              bank_title: selectedBill.bank_title,
-                              total_payment: selectedBill.payment,
-                              payment_type: selectedBill.payment_type
-                            });
-                            return null;
-                          })()}
-
-                          {/* Determine cash and bank amounts - handle both new and old sales */}
-                          {(() => {
-                            let cashAmount = 0;
-                            let bankAmount = 0;
-                            let bankName = '';
-
-                            if (selectedBill.hasOwnProperty('cash_payment') && selectedBill.hasOwnProperty('bank_payment')) {
-                              cashAmount = parseFloat(selectedBill.cash_payment || 0);
-                              bankAmount = parseFloat(selectedBill.bank_payment || 0);
-                              bankName = selectedBill.bank_title || selectedBill.debit_account?.cus_name || 'بینک';
-                            } else {
-                              if (selectedBill.payment_type === 'CASH' || !selectedBill.payment_type) {
-                                cashAmount = parseFloat(selectedBill.payment || 0);
-                                bankAmount = 0;
-                              } else {
-                                cashAmount = 0;
-                                bankAmount = parseFloat(selectedBill.payment || 0);
-                                bankName = selectedBill.debit_account?.cus_name || 'بینک';
-                              }
-                            }
-
-                            const prevBalAmount = parseFloat(selectedBill.previous_balance || 0);
-
-                            return (
-                              <>
-                                {/* Always show cash payment row */}
-                                <TableRow>
-                                  <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>
-                                    نقد كيش
-                                  </TableCell>
-                                  <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                    {fmtAmt(cashAmount)}
-                                  </TableCell>
-                                </TableRow>
-
-                                {/* Show bank payment row if bank payment exists */}
-                                {bankAmount > 0 && (
-                                  <TableRow>
-                                    <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.6, borderRight: '1px solid #e0e0e0', borderBottom: '1px solid #e0e0e0', color: '#000000', fontSize: '0.875rem' }}>
-                                      {bankName}
-                                    </TableCell>
-                                    <TableCell align="right" sx={{ px: 1.25, py: 0.6, borderBottom: '1px solid #e0e0e0', fontWeight: 'bold', color: '#000000', fontSize: '0.875rem' }}>
-                                      {fmtAmt(bankAmount)}
-                                    </TableCell>
-                                  </TableRow>
-                                )}
-
-                              </>
-                            );
-                          })()}
-                          <TableRow sx={{ bgcolor: '#e0e0e0' }}>
-                            <TableCell sx={{ fontWeight: 'bold', direction: 'rtl', px: 1.25, py: 0.65, borderRight: '1px solid #ffffff', fontSize: '0.875rem', color: '#000000 !important' }}>بقايا رقم</TableCell>
-                            <TableCell align="right" sx={{ fontWeight: 'bold', px: 1.25, py: 0.65, fontSize: '0.9rem', color: '#000000 !important' }}>
-                              {fmtAmt(parseFloat(selectedBill.total_amount || 0) + parseFloat(selectedBill.previous_balance || 0) - parseFloat(selectedBill.payment || 0))}
-                            </TableCell>
-                          </TableRow>
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  </Box>
-                </Box>
-              </Box>
-              <ReceiptNotesFooter variant="a4" sx={{ px: 3, pb: 2 }} />
-            </Box>
+            </>
           )}
         </DialogContent>
         <DialogActions sx={{ p: 3, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0' }} className="no-print">

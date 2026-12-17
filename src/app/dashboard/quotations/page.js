@@ -6,7 +6,7 @@ import { formatDatePK } from '@/lib/date-helper';
 import { BRAND, COMPANY } from '@/lib/brand-theme';
 import { openAccountLedgerTab, FINANCE_LEDGER_PATH } from '@/lib/ledger-tabs';
 import DashboardLayout from '../components/dashboard-layout';
-import { BarcodeScannerBar, DuplicateRowDialog, ReceiptBrandingHeader, ReceiptNotesFooter } from '@/components/shared';
+import { BarcodeScannerBar, DuplicateRowDialog, ReceiptBrandingHeader, ReceiptNotesFooter, CommercialInvoiceDocument } from '@/components/shared';
 import {
   QuickAddToolbar,
   QuickAddFieldLinks,
@@ -245,7 +245,48 @@ const getQuotationPrintTotals = (billData) => {
   return { totalAmount, discountAmount, shippingAmount, labourAmount, itemsSubtotal };
 };
 
-function QuotationPrintTemplates({ billData }) {
+const buildQuotationCommercialReceiptProps = (billData, copyType = 'OFFICE COPY') => {
+  if (!billData) return null;
+  const { totalAmount, discountAmount, shippingAmount, labourAmount, itemsSubtotal } = getQuotationPrintTotals(billData);
+  const details = billData.sale_details || [];
+  const quoteDate = formatDatePK(billData.created_at) || new Date(billData.created_at || Date.now()).toLocaleDateString('en-GB');
+
+  const meta = [
+    { label: 'QUOTE NO.:', value: `Q-${billData.sale_id}` },
+    { label: 'DATE:', value: quoteDate },
+  ];
+  if (billData.reference) meta.push({ label: 'REF.:', value: billData.reference });
+
+  const summaryRows = [{ label: 'Sub Total:', value: itemsSubtotal }];
+  if (discountAmount > 0) summaryRows.push({ label: 'Discount:', value: -discountAmount });
+  if (labourAmount > 0) summaryRows.push({ label: 'Labour Charges:', value: labourAmount });
+  if (shippingAmount > 0) summaryRows.push({ label: 'Loader / Delivery:', value: shippingAmount });
+  summaryRows.push({ label: 'Quoted Total:', value: totalAmount, bold: true, highlight: true });
+
+  return {
+    docTitle: 'Quotation',
+    copyLabel: copyType,
+    badgeColor: copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0',
+    customer: {
+      name: billData.customer?.cus_name || 'Walk-in Customer',
+      nameUrdu: billData.customer?.name_urdu || '',
+      phone: billData.customer?.cus_phone_no || '',
+      address: billData.customer?.cus_address || '',
+      reference: billData.reference || '',
+    },
+    meta,
+    items: details.map((d) => ({
+      name: d.product?.pro_title || d.pro_title || 'Item',
+      qty: parseFloat(d.qnty || 0),
+      rate: parseFloat(d.unit_rate || 0),
+      amount: parseFloat(d.total_amount || 0),
+    })),
+    summaryRows,
+    notes: billData.notes || 'This is a quotation only. Prices and availability may change until converted to a sale.',
+  };
+};
+
+function QuotationPrintTemplates({ billData, copyType = 'OFFICE COPY' }) {
   if (!billData) return null;
 
   const { totalAmount, discountAmount, shippingAmount, labourAmount, itemsSubtotal } = getQuotationPrintTotals(billData);
@@ -256,84 +297,10 @@ function QuotationPrintTemplates({ billData }) {
     <>
       {/* A4 — off screen until print */}
       <Box sx={{ position: 'absolute', left: '-9999px', top: '-9999px', width: '21cm', overflow: 'hidden', pointerEvents: 'none' }}>
-        <Box id="printable-invoice-a4" sx={{ width: '100%', bgcolor: '#fff', color: '#000', fontFamily: 'Arial, sans-serif' }}>
-          <Box sx={{ textAlign: 'center', py: 2, px: 2, borderBottom: '2px solid #000' }}>
-            <ReceiptBrandingHeader variant="a4" docTitle="QUOTATION" />
-          </Box>
-
-          <Box sx={{ px: 2.5, py: 1.5, display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid #ddd', fontSize: '0.875rem' }}>
-            <Box>
-              <Typography sx={{ fontWeight: 700 }}>{billData.customer?.cus_name || 'N/A'}</Typography>
-              {billData.customer?.cus_phone_no && (
-                <Typography sx={{ color: '#444' }}>{billData.customer.cus_phone_no}</Typography>
-              )}
-              {billData.customer?.cus_address && (
-                <Typography sx={{ color: '#444' }}>{billData.customer.cus_address}</Typography>
-              )}
-            </Box>
-            <Box sx={{ textAlign: 'right' }}>
-              <Typography><strong>Quote #:</strong> {billData.sale_id}</Typography>
-              <Typography><strong>Date:</strong> {quoteDate}</Typography>
-              {(billData.reference || billData.notes) && (
-                <Typography><strong>Ref:</strong> {billData.reference || billData.notes}</Typography>
-              )}
-            </Box>
-          </Box>
-
-          <Box sx={{ px: 2.5, py: 1.5 }}>
-            <Table size="small" sx={{ border: '1px solid #bbb' }}>
-              <TableHead>
-                <TableRow sx={{ bgcolor: '#EBF3FC' }}>
-                  {['#', 'Item', 'Qty', 'Rate', 'Amount'].map((h, i) => (
-                    <TableCell key={h} align={i >= 2 ? 'right' : 'left'} sx={{ fontWeight: 800, border: '1px solid #bbb', py: 0.75, fontSize: '0.8125rem' }}>{h}</TableCell>
-                  ))}
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {details.length > 0 ? details.map((d, i) => (
-                  <TableRow key={i}>
-                    <TableCell sx={{ border: '1px solid #ddd', py: 0.5 }}>{i + 1}</TableCell>
-                    <TableCell sx={{ border: '1px solid #ddd', py: 0.5, fontWeight: 600 }}>{d.product?.pro_title || 'Item'}</TableCell>
-                    <TableCell align="right" sx={{ border: '1px solid #ddd', py: 0.5 }}>{d.qnty}</TableCell>
-                    <TableCell align="right" sx={{ border: '1px solid #ddd', py: 0.5 }}>{fmtAmt(d.unit_rate)}</TableCell>
-                    <TableCell align="right" sx={{ border: '1px solid #ddd', py: 0.5, fontWeight: 700 }}>{fmtAmt(d.total_amount)}</TableCell>
-                  </TableRow>
-                )) : (
-                  <TableRow><TableCell colSpan={5} align="center">No items</TableCell></TableRow>
-                )}
-              </TableBody>
-            </Table>
-
-            <Box sx={{ mt: 2, display: 'flex', justifyContent: 'flex-end' }}>
-              <Box sx={{ minWidth: 240, fontSize: '0.875rem' }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.35 }}>
-                  <span>Items Subtotal</span><strong>{fmtAmt(itemsSubtotal)}</strong>
-                </Box>
-                {labourAmount > 0 && (
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.35 }}>
-                    <span>Labour</span><strong>{fmtAmt(labourAmount)}</strong>
-                  </Box>
-                )}
-                {shippingAmount > 0 && (
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.35 }}>
-                    <span>Shipping</span><strong>{fmtAmt(shippingAmount)}</strong>
-                  </Box>
-                )}
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.35 }}>
-                  <span>Discount</span><strong>{fmtAmt(discountAmount)}</strong>
-                </Box>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.75, mt: 0.5, borderTop: '2px solid #000', fontSize: '1rem' }}>
-                  <strong>Quoted Total</strong><strong>{fmtAmt(totalAmount)}</strong>
-                </Box>
-              </Box>
-            </Box>
-
-            <Typography sx={{ mt: 2, fontSize: '0.75rem', color: '#666', fontStyle: 'italic', textAlign: 'center' }}>
-              This is a quotation only. Prices and availability may change until converted to a sale.
-            </Typography>
-            <ReceiptNotesFooter variant="a4" sx={{ mt: 1.5 }} />
-          </Box>
-        </Box>
+        <CommercialInvoiceDocument
+          id="printable-invoice-a4"
+          {...buildQuotationCommercialReceiptProps(billData, copyType)}
+        />
       </Box>
 
       {/* Thermal — off screen until print */}
@@ -513,6 +480,7 @@ function QuotationsPageContent() {
   // Current bill data for printing (from create view)
   const [currentBillData, setCurrentBillData] = useState(null);
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false);
+  const [receiptCopyType, setReceiptCopyType] = useState('OFFICE COPY');
 
   // Snackbar state
   const [snackbar, setSnackbar] = useState({
@@ -988,8 +956,9 @@ function QuotationsPageContent() {
       showSnackbar('Please select a product', 'error');
       return;
     }
-    if (!formSelectedStore) {
-      showSnackbar('Please select a store', 'error');
+    const effectiveStore = formSelectedStore || stores?.[0] || null;
+    if (!effectiveStore) {
+      showSnackbar('No store available. Please create a store first.', 'error');
       return;
     }
     if (productFormData.quantity <= 0) {
@@ -1002,7 +971,7 @@ function QuotationsPageContent() {
     }
 
     const existingProductIndex = productTableData.findIndex(
-      item => item.pro_id === formSelectedProduct.pro_id && item.storeid === formSelectedStore.storeid
+      item => item.pro_id === formSelectedProduct.pro_id && item.storeid === effectiveStore.storeid
     );
 
     if (existingProductIndex >= 0) {
@@ -1016,8 +985,8 @@ function QuotationsPageContent() {
         id: Date.now(),
         pro_id: formSelectedProduct.pro_id,
         pro_title: formSelectedProduct.pro_title,
-        storeid: formSelectedStore.storeid,
-        store_name: formSelectedStore.store_name,
+        storeid: effectiveStore.storeid,
+        store_name: effectiveStore.store_name,
         quantity: productFormData.quantity,
         rate: productFormData.rate,
         amount: productFormData.amount,
@@ -1210,8 +1179,9 @@ function QuotationsPageContent() {
         return;
       }
 
-      if (!formSelectedStore) {
-        showSnackbar('Please select a store', 'error');
+      const effectiveQuoteStore = formSelectedStore || stores?.[0] || null;
+      if (!effectiveQuoteStore) {
+        showSnackbar('No store available. Please create a store first.', 'error');
         return;
       }
 
@@ -1258,7 +1228,7 @@ function QuotationsPageContent() {
 
       const saleData = {
         cus_id: formSelectedCustomer.cus_id,
-        store_id: formSelectedStore.storeid,
+        store_id: effectiveQuoteStore.storeid,
         total_amount: grandTotal,
         discount: parseFloat(paymentData.discount) || 0,
         payment: totalCashReceived,
@@ -1345,7 +1315,7 @@ function QuotationsPageContent() {
 
         setFormSelectedCustomer(null);
         setFormSelectedProduct(null);
-        setFormSelectedStore(null);
+        setFormSelectedStore(stores?.[0] || null);
         setProductTableData([]);
         setPaymentData({
           cash: 0,
@@ -1817,7 +1787,7 @@ function QuotationsPageContent() {
               <Box
                 sx={{
                   display: 'grid',
-                  gridTemplateColumns: 'minmax(200px, 2.5fr) minmax(110px, 1.1fr) 72px 96px 96px 72px 44px',
+                  gridTemplateColumns: 'minmax(240px, 3fr) 84px 104px 104px 80px 44px',
                   gap: 1.5,
                   alignItems: 'end',
                   mb: 2,
@@ -1871,7 +1841,7 @@ function QuotationsPageContent() {
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && formSelectedProduct) {
                         e.preventDefault();
-                        document.getElementById('quote-store-input')?.focus();
+                        document.getElementById('quote-qty-input')?.focus();
                       }
                     }}
                     renderInput={(params) => (
@@ -1891,38 +1861,6 @@ function QuotationsPageContent() {
                   />
                 </Box>
 
-                <Box sx={{ minWidth: { sm: 100 } }}>
-                  <Typography variant="caption" sx={{ mb: 0.75, display: 'block', fontWeight: 700, color: '#64748b', letterSpacing: '0.04em' }}>
-                    SELECT STORE
-                  </Typography>
-                  <Autocomplete
-                    size="small"
-                    fullWidth
-                    options={stores || []}
-                    getOptionLabel={(option) => option.store_name || ''}
-                    value={formSelectedStore}
-                    onChange={(event, newValue) => setFormSelectedStore(newValue)}
-                    isOptionEqualToValue={(option, value) => option.storeid === value?.storeid}
-                    autoSelect
-                    autoHighlight
-                    openOnFocus
-                    selectOnFocus
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        id="quote-store-input"
-                        placeholder="Store"
-                        onFocus={(e) => e.target.select()}
-                        sx={{
-                          bgcolor: 'white',
-                          '& .MuiOutlinedInput-root': { height: 40 },
-                          '& .MuiInputBase-input': { fontWeight: formSelectedStore ? 700 : 500, fontSize: '0.875rem' },
-                        }}
-                      />
-                    )}
-                  />
-                </Box>
-
                 <Box>
                   <Typography variant="caption" sx={{ mb: 0.75, display: 'block', fontWeight: 700, color: '#64748b', letterSpacing: '0.04em' }}>
                     QTY
@@ -1931,6 +1869,7 @@ function QuotationsPageContent() {
                     fullWidth
                     size="small"
                     type="number"
+                    id="quote-qty-input"
                     value={productFormData.quantity}
                     onChange={(e) => handleQuantityChange(e.target.value)}
                     onFocus={(e) => e.target.select()}
@@ -2056,14 +1995,13 @@ function QuotationsPageContent() {
               >
                 <Table size="small">
                   <TableHead>
-                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important' } }}>
-                      <TableCell sx={{ fontWeight: 'bold', color: 'white', width: 46 }}>S#</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', color: 'white' }}>Store</TableCell>
-                      <TableCell sx={{ fontWeight: 'bold', color: 'white' }}>Product</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white', width: 100 }}>Qty</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white', width: 120 }}>Sale Price</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 'bold', color: 'white', width: 120 }}>Amount</TableCell>
-                      <TableCell align="center" sx={{ fontWeight: 'bold', color: 'white', width: 120 }}>Actions</TableCell>
+                    <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important', color: '#FFFFFF !important' } }}>
+                      <TableCell sx={{ fontWeight: 'bold', color: '#FFFFFF !important', width: 46 }}>S#</TableCell>
+                      <TableCell sx={{ fontWeight: 'bold', color: '#FFFFFF !important' }}>Product</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 'bold', color: '#FFFFFF !important', width: 100 }}>Qty</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 'bold', color: '#FFFFFF !important', width: 120 }}>Sale Price</TableCell>
+                      <TableCell align="right" sx={{ fontWeight: 'bold', color: '#FFFFFF !important', width: 120 }}>Amount</TableCell>
+                      <TableCell align="center" sx={{ fontWeight: 'bold', color: '#FFFFFF !important', width: 120 }}>Actions</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -2089,28 +2027,6 @@ function QuotationsPageContent() {
                           }}
                         >
                           <TableCell sx={{ fontWeight: 700, color: 'text.secondary' }}>{index + 1}</TableCell>
-                          <TableCell>
-                            <Select
-                              size="small"
-                              value={row.storeid || ''}
-                              onFocus={() => setActiveQuoteRowId(row.id)}
-                              onChange={(e) => {
-                                const s = stores.find((st) => st.storeid === e.target.value);
-                                setProductTableData((prev) =>
-                                  prev.map((p) =>
-                                    p.id === row.id
-                                      ? { ...p, storeid: s?.storeid, store_name: s?.store_name }
-                                      : p
-                                  )
-                                );
-                              }}
-                              sx={{ minWidth: 110, fontSize: '0.8125rem', bgcolor: 'rgba(255,255,255,0.88)', borderRadius: 0 }}
-                            >
-                              {(stores || []).map((s) => (
-                                <MenuItem key={s.storeid} value={s.storeid}>{s.store_name}</MenuItem>
-                              ))}
-                            </Select>
-                          </TableCell>
                           <TableCell sx={{ fontWeight: 700 }}>{row.pro_title}</TableCell>
                           <TableCell align="right">
                             <TextField
@@ -2255,14 +2171,14 @@ function QuotationsPageContent() {
                     })}
                     {productTableData.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={7} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                        <TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>
                           No products added yet — scan a barcode (F2) or select a product above
                         </TableCell>
                       </TableRow>
                     )}
                     {productTableData.length > 0 && (
-                      <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: 'white' } }}>
-                        <TableCell colSpan={3} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right' }}>
+                      <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: '#FFFFFF !important' } }}>
+                        <TableCell colSpan={2} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right', color: '#FFFFFF !important' }}>
                           Totals ({productTableData.length} items):
                         </TableCell>
                         <TableCell align="right" sx={{ py: 1.25, fontWeight: 800, fontFamily: 'monospace' }}>
@@ -2798,79 +2714,31 @@ function QuotationsPageContent() {
             <CloseIcon />
           </IconButton>
         </DialogTitle>
-        <DialogContent dividers sx={{ bgcolor: '#f8fafc', p: { xs: 2, md: 3 } }}>
+        <DialogContent dividers sx={{ bgcolor: '#ffffff', p: 0 }}>
           {currentBillData && (
-            <Paper elevation={0} sx={{ p: { xs: 2, md: 3 }, borderRadius: 0, border: '1px solid #e2e8f0', bgcolor: '#fff' }}>
-              <Box sx={{ textAlign: 'center', mb: 3, pb: 2, borderBottom: `3px solid ${BRAND.supporting.periwinkle}` }}>
-                <ReceiptBrandingHeader variant="a4" docTitle="QUOTATION" docBadgeColor={BRAND.text.periwinkle} />
+            <>
+              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('OFFICE COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
+                >
+                  Office Copy
+                </Button>
+                <Button
+                  size="small"
+                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
+                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
+                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
+                >
+                  Customer Copy
+                </Button>
               </Box>
-
-              <Grid container spacing={2} sx={{ mb: 2 }}>
-                <Grid item xs={12} sm={6}>
-                  <Typography variant="overline" sx={{ color: '#94a3b8', fontWeight: 700 }}>Customer</Typography>
-                  <Typography sx={{ fontWeight: 700, color: '#1e293b' }}>{currentBillData.customer?.cus_name || 'N/A'}</Typography>
-                  {currentBillData.customer?.cus_phone_no && (
-                    <Typography sx={{ fontSize: '0.8125rem', color: '#64748b' }}>{currentBillData.customer.cus_phone_no}</Typography>
-                  )}
-                </Grid>
-                <Grid item xs={12} sm={6} sx={{ textAlign: { sm: 'right' } }}>
-                  <Typography variant="overline" sx={{ color: '#94a3b8', fontWeight: 700 }}>Quotation Details</Typography>
-                  <Typography sx={{ fontSize: '0.875rem' }}><strong>Quote #:</strong> {currentBillData.sale_id}</Typography>
-                  <Typography sx={{ fontSize: '0.875rem' }}><strong>Date:</strong> {formatDatePK(currentBillData.created_at)}</Typography>
-                  {currentBillData.reference && (
-                    <Typography sx={{ fontSize: '0.875rem' }}><strong>Ref:</strong> {currentBillData.reference}</Typography>
-                  )}
-                </Grid>
-              </Grid>
-
-              <TableContainer sx={{ border: '1px solid #e2e8f0', borderRadius: 0, mb: 2 }}>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow sx={{ bgcolor: BRAND.tint.periwinkle }}>
-                      <TableCell sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>#</TableCell>
-                      <TableCell sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Item</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Qty</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Rate</TableCell>
-                      <TableCell align="right" sx={{ fontWeight: 700, color: BRAND.text.periwinkle }}>Amount</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {currentBillData.sale_details?.map((detail, index) => (
-                      <TableRow key={index}>
-                        <TableCell>{index + 1}</TableCell>
-                        <TableCell sx={{ fontWeight: 600 }}>{detail.product?.pro_title || 'Item'}</TableCell>
-                        <TableCell align="right">{detail.qnty}</TableCell>
-                        <TableCell align="right">{fmtAmt(detail.unit_rate)}</TableCell>
-                        <TableCell align="right" sx={{ fontWeight: 700 }}>{fmtAmt(detail.total_amount)}</TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-
-              <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-                <Box sx={{ minWidth: 240 }}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography color="text.secondary">Subtotal</Typography>
-                    <Typography>{fmtAmt(parseFloat(currentBillData.total_amount || 0) + parseFloat(currentBillData.discount || 0))}</Typography>
-                  </Box>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography color="text.secondary">Discount</Typography>
-                    <Typography>{fmtAmt(currentBillData.discount)}</Typography>
-                  </Box>
-                  <Divider sx={{ my: 1 }} />
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                    <Typography sx={{ fontWeight: 800, color: BRAND.text.periwinkle }}>Quoted Total</Typography>
-                    <Typography sx={{ fontWeight: 800, fontSize: '1.125rem', color: BRAND.text.periwinkle }}>{fmtAmt(currentBillData.total_amount)}</Typography>
-                  </Box>
-                </Box>
-              </Box>
-
-              <Typography sx={{ mt: 2.5, fontSize: '0.75rem', color: '#94a3b8', textAlign: 'center', fontStyle: 'italic' }}>
-                This is a quotation only. Prices and availability may change until converted to a sale.
-              </Typography>
-              <ReceiptNotesFooter variant="a4" sx={{ mt: 1.5 }} />
-            </Paper>
+              <CommercialInvoiceDocument
+                {...buildQuotationCommercialReceiptProps(currentBillData, receiptCopyType)}
+              />
+            </>
           )}
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
@@ -2896,7 +2764,7 @@ function QuotationsPageContent() {
       </Snackbar>
 
       {/* Off-screen print templates — never shown on screen, only in print dialog */}
-      <QuotationPrintTemplates billData={currentBillData || selectedBill} />
+      <QuotationPrintTemplates billData={currentBillData || selectedBill} copyType={receiptCopyType} />
 
       <style jsx global>{`
         @media print {

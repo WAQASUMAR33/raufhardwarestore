@@ -538,13 +538,123 @@ export const SALE_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.35fr) minmax(0, 1.15fr) minmax(0, 0.7fr) minmax(0, 0.85fr) minmax(0, 0.85fr) minmax(0, 0.7fr) 44px',
+    md: 'minmax(0, 2.8fr) minmax(0, 0.85fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
   width: '100%',
   mb: 2,
 };
+
+export function buildSaleCommercialReceiptProps({
+  bill,
+  copyType = 'OFFICE COPY',
+  currentUser = null,
+  getBillDisplayNo,
+  getSaleDetailsInAddOrder,
+  isWalkinCustomer,
+  formatDatePK,
+  formatTimePK,
+  getCreatedByName,
+  formatCustomerPhoneDisplay,
+}) {
+  if (!bill) return null;
+  const isReturn = Boolean(bill.is_return || bill.bill_type === 'SALE_RETURN');
+  const rawDetails = bill.sale_details
+    ? normalizeSaleDetailsForReceipt(getSaleDetailsInAddOrder ? getSaleDetailsInAddOrder(bill.sale_details) : bill.sale_details)
+    : [];
+  const items = rawDetails.map((detail) => ({
+    name:
+      detail.product?.pro_title ||
+      detail.product?.pro_name ||
+      detail.product?.prod_name ||
+      detail.pro_title ||
+      detail.product_name ||
+      'N/A',
+    qty: parseFloat(detail.qnty || detail.return_quantity || 0),
+    rate: parseFloat(detail.unit_rate || 0),
+    amount: parseFloat(detail.total_amount || 0),
+  }));
+
+  const meta = [
+    { label: isReturn ? 'RET. NO.:' : 'INV. NO.:', value: getBillDisplayNo ? getBillDisplayNo(bill) : (bill.sale_id || '—') },
+    { label: 'DATE:', value: (formatDatePK && formatDatePK(bill?.created_at)) || '—' },
+    { label: 'TIME:', value: (formatTimePK && formatTimePK(bill?.created_at)) || '—' },
+    { label: 'CREATED BY:', value: (getCreatedByName && getCreatedByName(bill, currentUser)) || '—' },
+  ];
+  const origSaleId = getLinkedOriginalSaleId(bill);
+  if (origSaleId) meta.push({ label: 'ORIG. SALE:', value: `#${origSaleId}` });
+  if (bill.reference) meta.push({ label: 'REF.:', value: bill.reference });
+
+  const summaryRows = [];
+  if (isReturn) {
+    const r = resolveSaleReturnReceiptAmounts(bill);
+    summaryRows.push({ label: 'Return Sub Total:', value: r.productTotal });
+    if (r.labour > 0) summaryRows.push({ label: 'Labour Deduction:', value: -r.labour });
+    if (r.shipping > 0) summaryRows.push({ label: 'Freight Deduction:', value: -r.shipping });
+    if (r.discount > 0) summaryRows.push({ label: 'Discount Deduction:', value: -r.discount });
+    summaryRows.push({ label: 'Net Return Amount:', value: r.netReturn, bold: true, highlight: true });
+    summaryRows.push({ label: 'Cash Refund:', value: r.cash });
+    if (r.bank > 0) summaryRows.push({ label: `${bill.bank_title || 'Bank'} Refund:`, value: r.bank });
+    if (r.accountAdjustment > 0.009) summaryRows.push({ label: 'Account Adjustment:', value: r.accountAdjustment, bold: true });
+    if (!isWalkinCustomer?.(bill.customer)) {
+      summaryRows.push({ label: 'Previous Balance:', value: r.prevBal });
+      summaryRows.push({ label: 'Closing Balance:', value: r.newBal, bold: true, highlight: true });
+    }
+  } else {
+    const labour = parseFloat(bill.labour_charges || bill.labour || 0);
+    const shipping = parseFloat(bill.shipping_amount || 0);
+    const discount = parseFloat(bill.discount || 0);
+    const totalAmt = parseFloat(bill.total_amount || 0);
+    const subTotal = totalAmt - labour - shipping + discount;
+    const payment = parseFloat(bill.payment || 0);
+
+    let cashAmount = 0;
+    let bankAmount = 0;
+    let bankName = 'Bank Payment';
+    if (Object.prototype.hasOwnProperty.call(bill, 'cash_payment') && Object.prototype.hasOwnProperty.call(bill, 'bank_payment')) {
+      cashAmount = parseFloat(bill.cash_payment || 0);
+      bankAmount = parseFloat(bill.bank_payment || 0);
+      bankName = bill.bank_title || bill.debit_account?.cus_name || 'Bank Payment';
+    } else if (bill.payment_type === 'CASH' || !bill.payment_type) {
+      cashAmount = payment;
+    } else {
+      bankAmount = payment;
+      bankName = bill.debit_account?.cus_name || 'Bank Payment';
+    }
+
+    summaryRows.push({ label: 'Sub Total:', value: subTotal });
+    if (discount > 0) summaryRows.push({ label: 'Discount:', value: -discount });
+    if (labour > 0) summaryRows.push({ label: 'Labour Charges:', value: labour });
+    if (shipping > 0) summaryRows.push({ label: 'Loader / Delivery:', value: shipping });
+    summaryRows.push({ label: 'Grand Total:', value: totalAmt, bold: true, highlight: true });
+    summaryRows.push({ label: 'Cash Paid:', value: cashAmount });
+    if (bankAmount > 0) summaryRows.push({ label: `${bankName}:`, value: bankAmount });
+    summaryRows.push({ label: 'Current Balance:', value: totalAmt - payment, bold: true });
+    if (!isWalkinCustomer?.(bill.customer)) {
+      const { prevBal, totalBal } = resolveSaleReceiptBalances(bill);
+      summaryRows.push({ label: 'Previous Balance:', value: prevBal });
+      summaryRows.push({ label: 'Total Balance:', value: totalBal, bold: true, highlight: true });
+    }
+  }
+
+  return {
+    docTitle: isReturn ? 'Sale Return Invoice' : 'Commercial Invoice',
+    copyLabel: copyType,
+    badgeColor: isReturn ? '#DC2626' : (copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0'),
+    customer: {
+      name: bill.customer?.cus_name || 'Walk-in Customer',
+      nameUrdu: bill.customer?.name_urdu || '',
+      phone: formatCustomerPhoneDisplay ? formatCustomerPhoneDisplay(bill.customer) : (bill.customer?.cus_phone_no || ''),
+      address: bill.customer?.cus_address || '',
+      reference: bill.reference || '',
+    },
+    meta,
+    items,
+    summaryRows,
+    notes: bill.notes || bill.reason || '',
+  };
+}
 
 export const SALE_DROPDOWN_LINE = '1px solid #c5c5c5';
 export const SALE_CUSTOMER_DROPDOWN_GRID = '32px minmax(270px, 2.7fr) 110px minmax(100px, 1fr) 130px';

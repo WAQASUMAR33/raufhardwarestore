@@ -25,7 +25,7 @@ import DateFilterInput from '../components/date-filter-input';
 import { usePinAuth } from '../../hooks/usePinAuth';
 import BiometricAuthDialog from '../components/BiometricAuthDialog';
 import { notifyLedgerDataChanged } from '@/lib/ledger-tabs';
-import { getActiveBranding, buildReceiptHeaderHtml, buildReceiptNotesFooterHtml } from '@/lib/branding';
+import { getActiveBranding, buildCommercialInvoiceHtml } from '@/lib/branding';
 
 function isTransportCustomerAccount(account) {
   const cat = (account?.customer_category?.cus_cat_title || '').trim().toLowerCase();
@@ -600,8 +600,9 @@ export default function SaleReturnsPage() {
       showSnackbar('Please select a product', 'error');
       return;
     }
-    if (!manualStore) {
-      showSnackbar('Please select a store', 'error');
+    const effectiveStore = manualStore || stores?.[0] || null;
+    if (!effectiveStore) {
+      showSnackbar('No store available. Please create a store first.', 'error');
       return;
     }
     if (manualQty <= 0) {
@@ -611,7 +612,7 @@ export default function SaleReturnsPage() {
 
     const newItem = {
       pro_id: manualProduct.pro_id,
-      store_id: manualStore.storeid || manualStore.store_id,
+      store_id: effectiveStore.storeid || effectiveStore.store_id,
       max_quantity: null,
       unit_rate: parseFloat(manualRate),
       unit: manualProduct.pro_unit || 'PCS',
@@ -1180,78 +1181,56 @@ export default function SaleReturnsPage() {
     const returnDate = formatDatePK(returnItem.return_date || returnItem.created_at);
     const returnTime = formatTimePK(returnItem.created_at || returnItem.return_date);
 
-    const itemRows = details.map((d, i) => `
-      <tr>
-        <td style="border:1px solid #ddd;padding:4px 6px;">${i + 1}</td>
-        <td style="border:1px solid #ddd;padding:4px 6px;">${d.product?.pro_title || d.pro_title || 'Item'}</td>
-        <td style="border:1px solid #ddd;padding:4px 6px;text-align:right;">${fmtN(d.qnty || d.return_quantity)}</td>
-        <td style="border:1px solid #ddd;padding:4px 6px;text-align:right;">${fmtN(d.unit_rate)}</td>
-        <td style="border:1px solid #ddd;padding:4px 6px;text-align:right;">${fmtN(d.total_amount || d.return_amount)}</td>
-      </tr>`).join('');
-
     let tempEl = null;
     try {
       setIsSendingWhatsApp(true);
       tempEl = document.createElement('div');
       Object.assign(tempEl.style, {
         position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
-        width: '800px', background: '#fff', padding: '24px',
-        fontFamily: 'Arial, sans-serif', boxSizing: 'border-box',
+        width: '800px', background: '#fff', padding: '0',
+        fontFamily: "'Segoe UI', Roboto, Arial, sans-serif", boxSizing: 'border-box',
       });
-      tempEl.innerHTML = `
-        <div style="text-align:center;padding-bottom:12px;border-bottom:2px solid #000;margin-bottom:12px;">
-          ${buildReceiptHeaderHtml(getActiveBranding(), { docTitle: 'SALE RETURN INVOICE' })}
-        </div>
-        <div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #ddd;margin-bottom:12px;">
-          <div>
-            <p style="margin:3px 0;">Customer Name: <strong>${customer?.cus_name || 'N/A'}</strong></p>
-            <p style="margin:3px 0;">Phone No: <strong>${customer?.cus_phone_no || 'N/A'}</strong></p>
-            ${customer?.cus_address ? `<p style="margin:3px 0;">Address: <strong>${customer.cus_address}</strong></p>` : ''}
-          </div>
-          <div style="text-align:right;">
-            <p style="margin:3px 0;">Invoice No: <strong>${returnItem.return_id}</strong></p>
-            <p style="margin:3px 0;">Return ID: <strong>${returnItem.return_id}</strong></p>
-            ${returnItem.sale_id ? `<p style="margin:3px 0;">Sale ID: <strong>${returnItem.sale_id}</strong></p>` : ''}
-            <p style="margin:3px 0;">Time: <strong>${returnTime}</strong></p>
-            <p style="margin:3px 0;">Date: <strong>${returnDate}</strong></p>
-            <p style="margin:3px 0;">Bill Type: <strong>SALE_RETURN</strong></p>
-            <p style="margin:3px 0;">Created By: <strong>${getCreatedByName(returnItem, currentUser)}</strong></p>
-          </div>
-        </div>
-        <table style="width:100%;border-collapse:collapse;margin-bottom:16px;">
-          <thead>
-            <tr style="background:#9e9e9e;color:white;">
-              <th style="border:1px solid #bbb;padding:6px 8px;text-align:left;">S#</th>
-              <th style="border:1px solid #bbb;padding:6px 8px;text-align:left;">Product Name</th>
-              <th style="border:1px solid #bbb;padding:6px 8px;text-align:right;">Qty</th>
-              <th style="border:1px solid #bbb;padding:6px 8px;text-align:right;">Rate</th>
-              <th style="border:1px solid #bbb;padding:6px 8px;text-align:right;">Amount</th>
-            </tr>
-          </thead>
-          <tbody>${itemRows || '<tr><td colspan="5" style="text-align:center;padding:12px;">No items</td></tr>'}</tbody>
-        </table>
-        <div style="display:flex;gap:16px;">
-          <table style="flex:1;border-collapse:collapse;border:1px solid #000;">
-            <tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">منسوخ کردہ رقم</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(totalAmount)}</td></tr>
-            ${discount > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">رعایت</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(discount)}</td></tr>` : ''}
-            ${labour > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">مزدوری</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(labour)}</td></tr>` : ''}
-            ${delivery > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">کرایہ</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(delivery)}</td></tr>` : ''}
-            <tr style="background:#e8f5e9;"><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">کل منسوخی</td><td style="font-weight:bold;text-align:right;padding:5px 8px;border:1px solid #ddd;color:#2e7d32;">${fmtN(netReturn)}</td></tr>
-            <tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">سابقہ بقایا</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(prevBal)}</td></tr>
-            <tr style="background:#f5f5f5;"><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">موجودہ بقایا</td><td style="font-weight:bold;text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(newBal)}</td></tr>
-          </table>
-          <table style="flex:1;border-collapse:collapse;border:1px solid #000;">
-            <tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">رقم بل</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(totalAmount)}</td></tr>
-            ${labour > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">مزدوری</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(labour)}</td></tr>` : ''}
-            ${delivery > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">کرایہ</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(delivery)}</td></tr>` : ''}
-            ${discount > 0 ? `<tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">رعایت</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">-${fmtN(discount)}</td></tr>` : ''}
-            <tr style="background:#f5f5f5;"><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">کل واپسی رقم</td><td style="font-weight:bold;text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(netReturn)}</td></tr>
-            <tr><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">نقد کیش</td><td style="text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(returnItem.cash_payment || 0)}</td></tr>
-            <tr style="background:#f5f5f5;"><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">کل رقم وصول</td><td style="font-weight:bold;text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(payment)}</td></tr>
-            <tr style="background:#d0d0d0;"><td style="font-weight:bold;direction:rtl;padding:5px 8px;border:1px solid #ddd;">بقایا رقم</td><td style="font-weight:bold;text-align:right;padding:5px 8px;border:1px solid #ddd;">${fmtN(remaining)}</td></tr>
-          </table>
-        </div>
-        ${buildReceiptNotesFooterHtml(getActiveBranding())}`;
+      const summaryRows = [
+        { label: 'Return Sub Total:', value: totalAmount },
+      ];
+      if (labour > 0) summaryRows.push({ label: 'Labour Deduction:', value: -labour });
+      if (delivery > 0) summaryRows.push({ label: 'Freight Deduction:', value: -delivery });
+      if (discount > 0) summaryRows.push({ label: 'Discount Deduction:', value: -discount });
+      summaryRows.push({ label: 'Net Return Amount:', value: netReturn, bold: true, highlight: true });
+      summaryRows.push({ label: 'Cash Refund:', value: parseFloat(returnItem.cash_payment || 0) });
+      summaryRows.push({ label: 'Total Paid:', value: payment, bold: true });
+      summaryRows.push({ label: 'Remaining Adjustment:', value: remaining, bold: true });
+      summaryRows.push({ label: 'Previous Balance:', value: prevBal });
+      summaryRows.push({ label: 'Closing Balance:', value: newBal, bold: true, highlight: true });
+
+      const meta = [
+        { label: 'RET. NO.:', value: `SR-${returnItem.return_id}` },
+        { label: 'DATE:', value: returnDate || '—' },
+        { label: 'TIME:', value: returnTime || '—' },
+        { label: 'CREATED BY:', value: getCreatedByName(returnItem, currentUser) || '—' },
+      ];
+      if (returnItem.sale_id) meta.push({ label: 'ORIG. SALE:', value: `#${returnItem.sale_id}` });
+
+      tempEl.innerHTML = buildCommercialInvoiceHtml(getActiveBranding(), {
+        docTitle: 'Sale Return Invoice',
+        copyLabel: 'RETURN COPY',
+        badgeColor: '#DC2626',
+        customer: {
+          name: customer?.cus_name || 'Walk-in Customer',
+          phone: customer?.cus_phone_no || '',
+          address: customer?.cus_address || '',
+          reference: returnItem.reference || '',
+        },
+        meta,
+        items: details.map((d) => ({
+          name: d.product?.pro_title || d.pro_title || 'Item',
+          qty: parseFloat(d.qnty || d.return_quantity || 0),
+          rate: parseFloat(d.unit_rate || 0),
+          amount: parseFloat(d.total_amount || d.return_amount || 0),
+        })),
+        summaryRows,
+        notes: returnItem.reason || '',
+      });
       document.body.appendChild(tempEl);
 
       const { captureElementToCanvas, shareCanvasViaWhatsAppDesktop, whatsAppSuccessMessage } =
@@ -2045,7 +2024,7 @@ export default function SaleReturnsPage() {
                         placeholder="Scan barcode / SKU to add or increment return qty (F2)..."
                       />
                       <Grid container spacing={2} alignItems="center">
-                        <Grid item xs={12} md={4}>
+                        <Grid item xs={12} md={7}>
                           <Autocomplete
                             options={products}
                             getOptionLabel={(option) => option.pro_title || ''}
@@ -2057,19 +2036,6 @@ export default function SaleReturnsPage() {
                             selectOnFocus={true}
                             ListboxProps={{ sx: { maxHeight: 130 } }}
                             renderInput={(params) => <TextField {...params} label="Select Product" onFocus={(e) => e.target.select()} sx={STYLES.input} />}
-                          />
-                        </Grid>
-                        <Grid item xs={12} md={3}>
-                          <Autocomplete
-                            options={stores}
-                            getOptionLabel={(option) => option.store_name || ''}
-                            value={manualStore}
-                            onChange={(event, newValue) => setManualStore(newValue)}
-                            autoSelect={true}
-                            autoHighlight={true}
-                            openOnFocus={true}
-                            selectOnFocus={true}
-                            renderInput={(params) => <TextField {...params} label="Target Store" onFocus={(e) => e.target.select()} sx={STYLES.input} />}
                           />
                         </Grid>
                         <Grid item xs={6} md={2}>
@@ -2159,10 +2125,9 @@ export default function SaleReturnsPage() {
                     >
                       <Table size="small">
                         <TableHead>
-                          <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important', color: 'white', fontWeight: 700, py: 1 } }}>
+                          <TableRow sx={{ bgcolor: '#2e7d32', '& th': { bgcolor: '#2e7d32 !important', color: '#FFFFFF !important', fontWeight: 700, py: 1 } }}>
                             <TableCell width="46">S#</TableCell>
                             <TableCell>Product Information</TableCell>
-                            <TableCell>Storage</TableCell>
                             <TableCell align="center">Remaining</TableCell>
                             <TableCell align="right" width="115">Unit Rate</TableCell>
                             <TableCell align="center" width="110">Return Qty</TableCell>
@@ -2199,29 +2164,6 @@ export default function SaleReturnsPage() {
                                         {detail.is_manual && <Chip label="Manual" size="small" sx={{ height: 18, fontSize: '0.65rem', bgcolor: '#fef3c7', color: '#92400e', fontWeight: 'bold', borderRadius: 0 }} />}
                                         {!detail.is_manual && <Chip label="From Sale" size="small" sx={{ height: 18, fontSize: '0.65rem', bgcolor: '#dcfce7', color: '#166534', fontWeight: 'bold', borderRadius: 0 }} />}
                                       </Stack>
-                                    </TableCell>
-                                    <TableCell>
-                                      <Select
-                                        size="small"
-                                        value={detail.store_id || ''}
-                                        onFocus={() => setActiveReturnRowKey(rowKey)}
-                                        onChange={(e) => {
-                                          const s = stores.find(st => (st.storeid === e.target.value || st.store_id === e.target.value));
-                                          const newId = s?.storeid || s?.store_id;
-                                          setFormData(prev => ({
-                                            ...prev,
-                                            return_details: prev.return_details.map((d, i) =>
-                                              i === index ? { ...d, store_id: newId } : d
-                                            )
-                                          }));
-                                        }}
-                                        sx={{ minWidth: 110, fontSize: '0.8125rem', bgcolor: 'rgba(255,255,255,0.88)', borderRadius: 0 }}
-                                      >
-                                        {stores.map(s => {
-                                          const id = s.storeid || s.store_id;
-                                          return <MenuItem key={id} value={id}>{s.store_name}</MenuItem>;
-                                        })}
-                                      </Select>
                                     </TableCell>
                                     <TableCell align="center">
                                       <Typography variant="body2" sx={{ color: 'text.secondary', fontWeight: 600 }}>
@@ -2348,8 +2290,8 @@ export default function SaleReturnsPage() {
                                   </TableRow>
                                 );
                               })}
-                              <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: 'white' } }}>
-                                <TableCell colSpan={5} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right' }}>
+                              <TableRow sx={{ bgcolor: '#1b5e20', borderTop: '2px solid #dee2e6', '& td': { bgcolor: '#1b5e20 !important', color: '#FFFFFF !important' } }}>
+                                <TableCell colSpan={4} sx={{ py: 1.25, fontWeight: 700, textAlign: 'right', color: '#FFFFFF !important' }}>
                                   Totals ({formData.return_details.length} items):
                                 </TableCell>
                                 <TableCell align="center" sx={{ py: 1.25, fontWeight: 800, fontFamily: 'monospace' }}>
@@ -2363,7 +2305,7 @@ export default function SaleReturnsPage() {
                             </>
                           ) : (
                             <TableRow>
-                              <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                              <TableCell colSpan={7} align="center" sx={{ py: 6 }}>
                                 <Box sx={{ opacity: 0.45 }}>
                                   <UploadIcon sx={{ fontSize: 40, mb: 1 }} />
                                   <Typography variant="body1">No products to return yet.</Typography>

@@ -12,6 +12,7 @@ export const QUICK_ADD_ROUTES = Object.freeze({
   products: '/dashboard/products',
   categories: '/dashboard/categories',
   subCategories: '/dashboard/subcategories',
+  brands: '/dashboard/brands',
 });
 
 export default QUICK_ADD_ROUTES;

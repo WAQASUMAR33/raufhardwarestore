@@ -426,12 +426,6 @@ export async function POST(request) {
     
     if (!cus_name || cus_name.trim() === '')
       return errorResponse('Customer name is required');
-    
-    if (!cus_phone_no || cus_phone_no.trim() === '')
-      return errorResponse('Primary phone number is required');
-    
-    if (!cus_address || cus_address.trim() === '')
-      return errorResponse('Customer address is required');
 
     // Check if customer type exists
     if (cus_type) {
@@ -470,9 +464,9 @@ export async function POST(request) {
         cus_category: parseInt(cus_category) || null,
         cus_type: parseInt(cus_type) || null,
         cus_name: cus_name.trim(),
-        cus_phone_no: cus_phone_no.trim(),
+        cus_phone_no: cus_phone_no !== undefined && cus_phone_no !== null ? String(cus_phone_no).trim() : '',
         cus_phone_no2: cus_phone_no2?.trim() || null,
-        cus_address: cus_address.trim(),
+        cus_address: cus_address !== undefined && cus_address !== null ? String(cus_address).trim() : '',
         cus_reference: cus_reference?.trim() || null,
         cus_account_info: cus_account_info?.trim() || null,
         other: other?.trim() || null,
@@ -558,12 +552,6 @@ export async function PUT(request) {
     
     if (!cus_name || cus_name.trim() === '')
       return errorResponse('Customer name is required');
-    
-    if (!cus_phone_no || cus_phone_no.trim() === '')
-      return errorResponse('Primary phone number is required');
-    
-    if (!cus_address || cus_address.trim() === '')
-      return errorResponse('Customer address is required');
 
     // Check if customer type exists
     if (cus_type) {
@@ -608,9 +596,9 @@ export async function PUT(request) {
         cus_category: parseInt(cus_category) || null,
         cus_type: parseInt(cus_type) || null,
         cus_name: cus_name.trim(),
-        cus_phone_no: cus_phone_no.trim(),
+        cus_phone_no: cus_phone_no !== undefined && cus_phone_no !== null ? String(cus_phone_no).trim() : (existing.cus_phone_no || ''),
         cus_phone_no2: cus_phone_no2?.trim() || null,
-        cus_address: cus_address.trim(),
+        cus_address: cus_address !== undefined && cus_address !== null ? String(cus_address).trim() : (existing.cus_address || ''),
         cus_reference: cus_reference?.trim() || null,
         cus_account_info: cus_account_info?.trim() || null,
         other: other?.trim() || null,

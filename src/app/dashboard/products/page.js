@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useEffect, Fragment } from 'react';
+import { useState, useEffect, useCallback, useMemo, Fragment } from 'react';
 import { Package, Search, Filter, ArrowUp, LayoutGrid, Clock, ListChecks, DollarSign, AlertTriangle, TrendingUp, Plus, Edit, Trash2, X, ChevronDown, Tag, Folder, Boxes } from 'lucide-react';
 import DashboardLayout from '../components/dashboard-layout';
+import { BrandFormDialog } from '@/components/shared';
+import EditableProductRow from './components/EditableProductRow';
 
 // Material-UI imports
 import {
@@ -78,16 +80,19 @@ export default function ProductsPage() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [subcategories, setSubcategories] = useState([]);
+  const [brands, setBrands] = useState([]);
   const [stores, setStores] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showProductForm, setShowProductForm] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
+  const [isInlineEditMode, setIsInlineEditMode] = useState(false);
 
   // Filter states
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedSubcategory, setSelectedSubcategory] = useState('');
+  const [selectedBrand, setSelectedBrand] = useState('');
   const [sortBy, setSortBy] = useState('created_at');
   const [sortOrder, setSortOrder] = useState('desc');
   const [stockFilter, setStockFilter] = useState('all');
@@ -103,6 +108,7 @@ export default function ProductsPage() {
   // Form data
   const [formData, setFormData] = useState({
     pro_title: '',
+    pro_brand: '',
     pro_description: '',
     pro_cost_price: '',
     pro_sale_price: '',
@@ -127,6 +133,7 @@ export default function ProductsPage() {
   // Quick action states
   const [showCategoryForm, setShowCategoryForm] = useState(false);
   const [showSubcategoryForm, setShowSubcategoryForm] = useState(false);
+  const [showBrandForm, setShowBrandForm] = useState(false);
   const [categoryFormData, setCategoryFormData] = useState({ cat_name: '' });
   const [subcategoryFormData, setSubcategoryFormData] = useState({ sub_cat_name: '', cat_id: '' });
 
@@ -138,10 +145,11 @@ export default function ProductsPage() {
   const fetchData = async () => {
     try {
       setLoading(true);
-      const [productsRes, categoriesRes, subcategoriesRes, storesRes] = await Promise.all([
+      const [productsRes, categoriesRes, subcategoriesRes, brandsRes, storesRes] = await Promise.all([
         fetch('/api/products'),
         fetch('/api/categories'),
         fetch('/api/subcategories'),
+        fetch('/api/brands'),
         fetch('/api/stores')
       ]);
 
@@ -156,6 +164,10 @@ export default function ProductsPage() {
       if (subcategoriesRes.ok) {
         const subcategoriesData = await subcategoriesRes.json();
         setSubcategories(subcategoriesData);
+      }
+      if (brandsRes.ok) {
+        const brandsData = await brandsRes.json();
+        if (Array.isArray(brandsData)) setBrands(brandsData);
       }
       if (storesRes.ok) {
         const storesData = await storesRes.json();
@@ -206,6 +218,7 @@ export default function ProductsPage() {
         setShowProductForm(false);
         setFormData({
           pro_title: '',
+          pro_brand: '',
           pro_description: '',
           pro_cost_price: '',
           pro_sale_price: '',
@@ -244,10 +257,11 @@ export default function ProductsPage() {
     }
   };
 
-  const handleEditProduct = (product) => {
+  const handleEditProduct = useCallback((product) => {
     setEditingProduct(product);
     setFormData({
       pro_title: product.pro_title || '',
+      pro_brand: product.pro_brand || '',
       pro_description: product.pro_description || '',
       pro_cost_price: product.pro_cost_price || '',
       pro_sale_price: product.pro_sale_price || '',
@@ -267,7 +281,7 @@ export default function ProductsPage() {
     if (category) setCategoryInput(category.cat_name);
     if (subcategory) setSubcategoryInput(subcategory.sub_cat_name);
     setShowProductForm(true);
-  };
+  }, [categories, subcategories]);
 
   const handleUpdateProduct = async (e) => {
     e.preventDefault();
@@ -294,6 +308,7 @@ export default function ProductsPage() {
         setEditingProduct(null);
         setFormData({
           pro_title: '',
+          pro_brand: '',
           pro_description: '',
           pro_cost_price: '',
           pro_sale_price: '',
@@ -332,7 +347,7 @@ export default function ProductsPage() {
     }
   };
 
-  const handleDeleteProduct = async (productId) => {
+  const handleDeleteProduct = useCallback(async (productId) => {
     if (window.confirm('Are you sure you want to delete this product? This action cannot be undone.')) {
       try {
         const response = await fetch(`/api/products?id=${productId}`, {
@@ -363,7 +378,39 @@ export default function ProductsPage() {
         });
       }
     }
-  };
+  }, []);
+
+  // Inline spreadsheet row auto-save handler
+  const handleInlineSaveProduct = useCallback(async (productId, payload) => {
+    try {
+      const response = await fetch('/api/products', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: productId, ...payload }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setSnackbar({
+          open: true,
+          message: data?.error || 'Failed to save product changes',
+          severity: 'error',
+        });
+        return false;
+      }
+      setProducts((prev) =>
+        prev.map((p) => (Number(p.pro_id) === Number(productId) ? data : p))
+      );
+      return true;
+    } catch (error) {
+      console.error('Inline save error:', error);
+      setSnackbar({
+        open: true,
+        message: 'Network error while saving product',
+        severity: 'error',
+      });
+      return false;
+    }
+  }, []);
 
   const handleFormChange = (e) => {
     const { name, value } = e.target;
@@ -498,12 +545,14 @@ export default function ProductsPage() {
     setEditingProduct(null);
     setFormData({
       pro_title: '',
+      pro_brand: '',
       pro_description: '',
       pro_cost_price: '',
       pro_sale_price: '',
       pro_baser_price: '',
       pro_crate: '',
       pro_stock_qnty: '',
+      low_stock_quantity: '',
       pro_unit: '',
       pro_packing: '',
       cat_id: '',
@@ -606,13 +655,35 @@ export default function ProductsPage() {
     }
   };
 
+  // Distinct brands from Brands table + loaded products (for Brand filter & inline dropdown)
+  const availableBrands = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...brands.map((b) => (b.brand_name || '').trim()),
+            ...products.map((p) => (p.pro_brand || '').trim()),
+          ].filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b)),
+    [brands, products]
+  );
+
+  const defaultStoreId = stores?.[0]?.storeid || null;
+
   // Filter and sort products
   const filteredAndSortedProducts = products
     .filter(product => {
-      const matchesSearch = product.pro_title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        product.pro_description?.toLowerCase().includes(searchTerm.toLowerCase());
+      const q = searchTerm.toLowerCase();
+      const matchesSearch = !q ||
+        product.pro_title.toLowerCase().includes(q) ||
+        product.pro_description?.toLowerCase().includes(q) ||
+        product.pro_brand?.toLowerCase().includes(q) ||
+        product.category?.cat_name?.toLowerCase().includes(q) ||
+        product.sub_category?.sub_cat_name?.toLowerCase().includes(q);
       const matchesCategory = !selectedCategory || product.cat_id === selectedCategory;
       const matchesSubcategory = !selectedSubcategory || product.sub_cat_id === selectedSubcategory;
+      const matchesBrand = !selectedBrand || (product.pro_brand || '').trim().toLowerCase() === selectedBrand.toLowerCase();
 
       let matchesStock = true;
       if (stockFilter === 'low') {
@@ -621,7 +692,7 @@ export default function ProductsPage() {
         matchesStock = product.pro_stock_qnty <= 0;
       }
 
-      return matchesSearch && matchesCategory && matchesSubcategory && matchesStock;
+      return matchesSearch && matchesCategory && matchesSubcategory && matchesBrand && matchesStock;
     })
     .sort((a, b) => {
       let aValue = a[sortBy];
@@ -661,6 +732,7 @@ export default function ProductsPage() {
     setSearchTerm('');
     setSelectedCategory('');
     setSelectedSubcategory('');
+    setSelectedBrand('');
     setSortBy('created_at');
     setSortOrder('desc');
     setStockFilter('all');
@@ -866,8 +938,36 @@ export default function ProductsPage() {
                     </FormControl>
                   </Box>
 
+                  {/* Brand Filter */}
+                  <Box>
+                    <FormControl fullWidth>
+                      <InputLabel>Brand</InputLabel>
+                      <Select
+                        value={selectedBrand}
+                        label="Brand"
+                        onChange={(e) => setSelectedBrand(e.target.value)}
+                        startAdornment={
+                          <InputAdornment position="start" sx={{ mr: 1, ml: -0.5 }}>
+                            <Tag size={18} color="#94a3b8" />
+                          </InputAdornment>
+                        }
+                        sx={{
+                          borderRadius: 0,
+                          bgcolor: 'white',
+                        }}
+                      >
+                        <MenuItem value="">All Brands</MenuItem>
+                        {availableBrands.map((brand) => (
+                          <MenuItem key={brand} value={brand}>
+                            {brand}
+                          </MenuItem>
+                        ))}
+                      </Select>
+                    </FormControl>
+                  </Box>
+
                   {/* Sort By */}
-                  <Box sx={{ gridColumn: { md: 'span 2' } }}>
+                  <Box>
                     <FormControl fullWidth>
                       <InputLabel>Sort By</InputLabel>
                       <Select
@@ -885,6 +985,7 @@ export default function ProductsPage() {
                         }}
                       >
                         <MenuItem value="pro_title">Product Name</MenuItem>
+                        <MenuItem value="pro_brand">Brand</MenuItem>
                         <MenuItem value="pro_cost_price">Cost Price</MenuItem>
                         <MenuItem value="pro_sale_price">Sale Price</MenuItem>
                         <MenuItem value="pro_stock_qnty">Stock Quantity</MenuItem>
@@ -1004,142 +1105,257 @@ export default function ProductsPage() {
             </Card>
           </Box>
 
-          {/* Products Table */}
-          <Card sx={{ height: 600, display: 'flex', flexDirection: 'column', borderRadius: 0, border: '1px solid #e2e8f0' }}>
-            <Box sx={{ p: 2, borderBottom: 1, borderColor: 'divider', display: 'flex', alignItems: 'center', justifyContent: 'space-between', bgcolor: '#f8fafc' }}>
-              <Typography variant="h6" component="h3" sx={{ fontWeight: 700, color: '#334155' }}>
-                Products List
-              </Typography>
-              <Typography variant="body2" sx={{ color: '#64748b', fontWeight: 500 }}>
-                Showing {filteredAndSortedProducts.length} of {products.length} products
-              </Typography>
+          {/* Products Table (Toggleable Inline Edit) */}
+          <Card sx={{ height: 'calc(100vh - 280px)', minHeight: 540, display: 'flex', flexDirection: 'column', borderRadius: 0, border: '1px solid #e2e8f0' }}>
+            <Box
+              sx={{
+                px: 2,
+                py: 1.5,
+                borderBottom: 1,
+                borderColor: 'divider',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 1.5,
+                bgcolor: isInlineEditMode ? '#EFF6FF' : '#f8fafc',
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap' }}>
+                <Typography variant="h6" component="h3" sx={{ fontWeight: 700, color: '#334155' }}>
+                  Products List
+                </Typography>
+                {isInlineEditMode && (
+                  <Chip
+                    label="Edit Mode Active · Click any cell to edit (Enter / Blur auto-saves)"
+                    size="small"
+                    sx={{
+                      borderRadius: 0,
+                      height: 24,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      bgcolor: '#FFFFFF',
+                      color: '#1565C0',
+                      border: '1px solid #93C5FD',
+                    }}
+                  />
+                )}
+              </Box>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                {isInlineEditMode && (
+                  <>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 15 }} />}
+                      onClick={() => setShowCategoryForm(true)}
+                      sx={{ borderRadius: 0, minHeight: 32, fontSize: '0.75rem', fontWeight: 600, borderColor: '#1565C0', color: '#1565C0', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      Category
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 15 }} />}
+                      onClick={() => setShowSubcategoryForm(true)}
+                      sx={{ borderRadius: 0, minHeight: 32, fontSize: '0.75rem', fontWeight: 600, borderColor: '#0277BD', color: '#0277BD', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      Subcategory
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<AddIcon sx={{ fontSize: 15 }} />}
+                      onClick={() => setShowBrandForm(true)}
+                      sx={{ borderRadius: 0, minHeight: 32, fontSize: '0.75rem', fontWeight: 600, borderColor: '#0F766E', color: '#0F766E', bgcolor: '#FFFFFF', textTransform: 'none' }}
+                    >
+                      Brand
+                    </Button>
+                  </>
+                )}
+                <Button
+                  size="small"
+                  variant={isInlineEditMode ? 'contained' : 'outlined'}
+                  startIcon={isInlineEditMode ? <CheckIcon sx={{ fontSize: 16 }} /> : <EditIcon sx={{ fontSize: 16 }} />}
+                  onClick={() => setIsInlineEditMode((prev) => !prev)}
+                  sx={{
+                    borderRadius: 0,
+                    minHeight: 32,
+                    px: 1.75,
+                    fontSize: '0.78rem',
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    ...(isInlineEditMode
+                      ? { bgcolor: '#15803D', color: '#FFFFFF', '&:hover': { bgcolor: '#166534' } }
+                      : { borderColor: '#1565C0', color: '#1565C0', bgcolor: '#FFFFFF', '&:hover': { bgcolor: '#EFF6FF', borderColor: '#0D47A1' } }),
+                  }}
+                >
+                  {isInlineEditMode ? 'Done Editing' : 'Edit List'}
+                </Button>
+                <Typography variant="body2" sx={{ color: '#64748b', fontWeight: 500, ml: 0.5 }}>
+                  Showing {filteredAndSortedProducts.length} of {products.length}
+                </Typography>
+              </Box>
             </Box>
-            <TableContainer component={Paper} sx={{ flex: 1, overflow: 'auto', boxShadow: 'none' }}>
-              <Table stickyHeader>
+            <TableContainer component={Paper} sx={{ flex: 1, overflow: 'auto', boxShadow: 'none', borderRadius: 0 }}>
+              <Table stickyHeader size="small">
                 <TableHead>
-                  <TableRow>
-                    <TableCell>No</TableCell>
-                    <TableCell>Product</TableCell>
-                    <TableCell>Store</TableCell>
-                    <TableCell>Qty</TableCell>
-                    <TableCell>Purchase Rate</TableCell>
-                    <TableCell>Crate (CodeRate)</TableCell>
-                    <TableCell>Sale Rate</TableCell>
-                    <TableCell>Base Rate</TableCell>
-                    <TableCell align="center">Action</TableCell>
+                  <TableRow sx={{ '& th': { bgcolor: '#F1F5F9', fontWeight: 700, fontSize: '0.74rem', color: '#334155', py: 1.25, px: 1, whiteSpace: 'nowrap', borderBottom: '2px solid #CBD5E1' } }}>
+                    <TableCell align="center">NO</TableCell>
+                    <TableCell>PRODUCT &amp; CODE</TableCell>
+                    <TableCell>CATEGORY</TableCell>
+                    <TableCell>SUBCATEGORY</TableCell>
+                    <TableCell>BRAND</TableCell>
+                    <TableCell align="right">QTY</TableCell>
+                    <TableCell align="right">PURCHASE RATE</TableCell>
+                    <TableCell align="right">CRATE (CODERATE)</TableCell>
+                    <TableCell align="right">SALE RATE</TableCell>
+                    <TableCell align="right">BASE RATE</TableCell>
+                    <TableCell align="center">ACTION</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {filteredAndSortedProducts.map((product, index) => (
-                    <TableRow key={product.pro_id} hover>
-                      {/* S. No */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {index + 1}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Product */}
-                      <TableCell>
-                        <Box>
-                          <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                            {product.pro_title}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            {product.pro_description || 'No description'}
-                          </Typography>
-                        </Box>
-                      </TableCell>
-
-                      {/* Store */}
-                      <TableCell>
-                        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                          {product.store_stocks && product.store_stocks.length > 0 ? (
-                            product.store_stocks.map(ss => {
-                              const storeObj = stores.find(st => st.storeid === ss.store_id);
-                              return (
-                                <Chip 
-                                  key={ss.store_id}
-                                  label={`${storeObj ? storeObj.store_name : `Store #${ss.store_id}`}: ${parseFloat(ss.stock_quantity || 0)}`}
-                                  size="small"
-                                  sx={{ 
-                                    fontSize: '0.75rem', 
-                                    height: '20px',
-                                    backgroundColor: '#f1f5f9',
-                                    color: '#334155',
-                                    fontWeight: 500,
-                                    border: '1px solid #e2e8f0',
-                                    width: 'fit-content'
-                                  }}
-                                />
-                              );
-                            })
-                          ) : (
-                            <Typography variant="body2" color="text.secondary" sx={{ fontStyle: 'italic', fontSize: '0.85rem' }}>
-                              No stock recorded
+                  {isInlineEditMode
+                    ? filteredAndSortedProducts.map((product, index) => (
+                        <EditableProductRow
+                          key={product.pro_id}
+                          product={product}
+                          index={index}
+                          categories={categories}
+                          subcategories={subcategories}
+                          availableBrands={availableBrands}
+                          defaultStoreId={defaultStoreId}
+                          onInlineSave={handleInlineSaveProduct}
+                          onOpenEditModal={handleEditProduct}
+                          onDelete={handleDeleteProduct}
+                        />
+                      ))
+                    : filteredAndSortedProducts.map((product, index) => (
+                        <TableRow key={product.pro_id} hover sx={{ '& > td': { py: 1, px: 1 } }}>
+                          <TableCell align="center">
+                            <Typography variant="body2" sx={{ fontWeight: 500, color: '#64748B' }}>
+                              {index + 1}
                             </Typography>
-                          )}
-                        </Box>
-                      </TableCell>
-
-                      {/* Qty */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {product.pro_stock_qnty} {product.pro_unit || 'units'}
-                        </Typography>
-                      </TableCell>
-
-                      {/* CRate */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {fmtAmt(product.pro_crate)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Purchase Rate */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {parseFloat(((product.pro_cost_price ?? product.pro_baser_price) || 0)).toFixed(2)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Sale Rate */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {fmtAmt(product.pro_sale_price)}
-                        </Typography>
-                      </TableCell>
-
-                      {/* Base Rate */}
-                      <TableCell>
-                        <Typography variant="body2" sx={{ fontWeight: 'medium' }}>
-                          {fmtAmt(product.pro_baser_price)}
-                        </Typography>
-                      </TableCell>
-                      <TableCell align="center">
-                        <Box sx={{ display: 'flex', gap: 1, justifyContent: 'center' }}>
-                          <Tooltip title="Edit Product">
-                            <IconButton
+                          </TableCell>
+                          <TableCell>
+                            <Box>
+                              <Typography variant="body2" sx={{ fontWeight: 600, color: '#0F172A' }}>
+                                {product.pro_title}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary">
+                                {product.pro_description || 'No description'}
+                              </Typography>
+                            </Box>
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={product.category?.cat_name || categories.find((c) => c.cat_id === product.cat_id)?.cat_name || '—'}
                               size="small"
-                              color="primary"
-                              onClick={() => handleEditProduct(product)}
-                            >
-                              <EditIcon />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Delete Product">
-                            <IconButton
+                              sx={{
+                                borderRadius: 0,
+                                fontSize: '0.74rem',
+                                height: '22px',
+                                backgroundColor: '#eff6ff',
+                                color: '#1d4ed8',
+                                fontWeight: 600,
+                                border: '1px solid #bfdbfe',
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <Chip
+                              label={product.sub_category?.sub_cat_name || subcategories.find((s) => s.sub_cat_id === product.sub_cat_id)?.sub_cat_name || '—'}
                               size="small"
-                              color="error"
-                              onClick={() => handleDeleteProduct(product.pro_id)}
+                              sx={{
+                                borderRadius: 0,
+                                fontSize: '0.74rem',
+                                height: '22px',
+                                backgroundColor: '#f8fafc',
+                                color: '#334155',
+                                fontWeight: 500,
+                                border: '1px solid #cbd5e1',
+                              }}
+                            />
+                          </TableCell>
+                          <TableCell>
+                            {product.pro_brand ? (
+                              <Chip
+                                label={product.pro_brand}
+                                size="small"
+                                sx={{
+                                  borderRadius: 0,
+                                  fontSize: '0.74rem',
+                                  height: '22px',
+                                  backgroundColor: '#f0fdf4',
+                                  color: '#15803d',
+                                  fontWeight: 600,
+                                  border: '1px solid #bbf7d0',
+                                }}
+                              />
+                            ) : (
+                              <Typography variant="body2" color="text.secondary" sx={{ fontSize: '0.8rem' }}>
+                                —
+                              </Typography>
+                            )}
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography
+                              variant="body2"
+                              sx={{
+                                fontWeight: 600,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: Number(product.pro_stock_qnty) <= 0 ? '#DC2626' : '#0F172A',
+                              }}
                             >
-                              <DeleteIcon />
-                            </IconButton>
-                          </Tooltip>
-                        </Box>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                              {product.pro_stock_qnty} {product.pro_unit || 'pcs'}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="body2" sx={{ fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                              {fmtAmt(product.pro_cost_price)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="body2" sx={{ fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                              {fmtAmt(product.pro_crate)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="body2" sx={{ fontWeight: 600, color: '#0D47A1', fontVariantNumeric: 'tabular-nums' }}>
+                              {fmtAmt(product.pro_sale_price)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="right">
+                            <Typography variant="body2" sx={{ fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
+                              {fmtAmt(product.pro_baser_price)}
+                            </Typography>
+                          </TableCell>
+                          <TableCell align="center">
+                            <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'center' }}>
+                              <Tooltip title="Edit Product">
+                                <IconButton
+                                  size="small"
+                                  color="primary"
+                                  onClick={() => handleEditProduct(product)}
+                                  sx={{ borderRadius: 0 }}
+                                >
+                                  <EditIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="Delete Product">
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  onClick={() => handleDeleteProduct(product.pro_id)}
+                                  sx={{ borderRadius: 0 }}
+                                >
+                                  <DeleteIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            </Box>
+                          </TableCell>
+                        </TableRow>
+                      ))}
                 </TableBody>
               </Table>
             </TableContainer>
@@ -1277,6 +1493,23 @@ export default function ProductsPage() {
                       >
                         Add Subcategory
                       </Button>
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        size="small"
+                        startIcon={<AddIcon sx={{ fontSize: 16 }} />}
+                        onClick={() => setShowBrandForm(true)}
+                        sx={{
+                          borderRadius: 0,
+                          borderColor: '#0F766E',
+                          color: '#0F766E',
+                          fontWeight: 600,
+                          minHeight: 34,
+                          '&:hover': { borderColor: '#115E59', bgcolor: '#F0FDFA' },
+                        }}
+                      >
+                        Add Brand
+                      </Button>
                     </Box>
 
                     {showPricingPreview && (
@@ -1342,7 +1575,7 @@ export default function ProductsPage() {
                   <Box
                     sx={{
                       display: 'grid',
-                      gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' },
+                      gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' },
                       gap: 2,
                       alignItems: 'start',
                     }}
@@ -1359,6 +1592,48 @@ export default function ProductsPage() {
                       placeholder="e.g. Brass Cylindrical Door Lock Set"
                       variant="outlined"
                     />
+                    <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start', minWidth: 0 }}>
+                      <Autocomplete
+                        freeSolo
+                        fullWidth
+                        size="small"
+                        options={availableBrands}
+                        value={formData.pro_brand || ''}
+                        onChange={(_, newVal) => {
+                          setFormData((prev) => ({ ...prev, pro_brand: newVal || '' }));
+                        }}
+                        onInputChange={(_, newInput) => {
+                          setFormData((prev) => ({ ...prev, pro_brand: newInput || '' }));
+                        }}
+                        renderInput={(params) => (
+                          <TextField
+                            {...params}
+                            label="Brand"
+                            name="pro_brand"
+                            placeholder="Select or type brand"
+                            variant="outlined"
+                          />
+                        )}
+                      />
+                      <Tooltip title="Add New Brand">
+                        <IconButton
+                          type="button"
+                          onClick={() => setShowBrandForm(true)}
+                          sx={{
+                            flexShrink: 0,
+                            width: 44,
+                            height: 44,
+                            borderRadius: 0,
+                            border: '1px solid #CBD5E1',
+                            bgcolor: '#F8FAFC',
+                            color: '#0F766E',
+                            '&:hover': { bgcolor: '#F0FDFA', borderColor: '#0F766E' },
+                          }}
+                        >
+                          <AddIcon sx={{ fontSize: 18 }} />
+                        </IconButton>
+                      </Tooltip>
+                    </Box>
                     <TextField
                       fullWidth
                       size="small"
@@ -1366,7 +1641,7 @@ export default function ProductsPage() {
                       name="pro_description"
                       value={formData.pro_description}
                       onChange={handleFormChange}
-                      placeholder="Size, grade, brand, or key specs"
+                      placeholder="Size, grade, or key specs"
                       variant="outlined"
                     />
                   </Box>
@@ -2064,6 +2339,26 @@ export default function ProductsPage() {
               </Button>
             </DialogActions>
           </Dialog>
+
+          {/* Reusable Quick-Add Brand Dialog */}
+          <BrandFormDialog
+            open={showBrandForm}
+            onClose={() => setShowBrandForm(false)}
+            onSuccess={(createdBrand) => {
+              if (createdBrand) {
+                setBrands((prev) => [
+                  createdBrand,
+                  ...prev.filter((b) => Number(b.brand_id) !== Number(createdBrand.brand_id)),
+                ]);
+                setFormData((prev) => ({ ...prev, pro_brand: createdBrand.brand_name || prev.pro_brand }));
+                setSnackbar({
+                  open: true,
+                  message: `Brand "${createdBrand.brand_name}" added and selected!`,
+                  severity: 'success',
+                });
+              }
+            }}
+          />
 
           {/* Snackbar for notifications */}
           <Snackbar

@@ -10,6 +10,45 @@ function errorResponse(message, status = 400) {
   return NextResponse.json({ error: message }, { status });
 }
 
+async function ensureProductBrandColumn() {
+  try {
+    const cols = await prisma.$queryRawUnsafe(`SHOW COLUMNS FROM products LIKE 'pro_brand'`);
+    if (!Array.isArray(cols) || cols.length === 0) {
+      await prisma.$executeRawUnsafe(`ALTER TABLE products ADD COLUMN pro_brand VARCHAR(120) NULL AFTER pro_title`);
+    }
+  } catch (e) {
+    console.warn('pro_brand column check skipped:', e?.message || e);
+  }
+}
+
+async function fetchBrandMap(branchId, proId = null) {
+  try {
+    const rows = proId
+      ? await prisma.$queryRawUnsafe(`SELECT pro_id, pro_brand FROM products WHERE pro_id = ?`, Number(proId))
+      : await prisma.$queryRawUnsafe(`SELECT pro_id, pro_brand FROM products WHERE branch_id = ?`, Number(branchId));
+    const map = new Map();
+    if (Array.isArray(rows)) {
+      for (const r of rows) {
+        map.set(Number(r.pro_id), r.pro_brand ?? '');
+      }
+    }
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+async function saveProductBrand(proId, brandValue) {
+  const normalized = brandValue != null && String(brandValue).trim() !== '' ? String(brandValue).trim() : null;
+  try {
+    await ensureProductBrandColumn();
+    await prisma.$executeRawUnsafe(`UPDATE products SET pro_brand = ? WHERE pro_id = ?`, normalized, Number(proId));
+  } catch (e) {
+    console.warn('Failed to persist pro_brand:', e?.message || e);
+  }
+  return normalized;
+}
+
 // ========================================
 // GET — Get all products with relational data
 // ========================================
@@ -55,7 +94,8 @@ export async function GET(request) {
       });
 
       if (!product) return errorResponse('Product not found', 404);
-      return NextResponse.json(product);
+      const brandMap = await fetchBrandMap(branchId, product.pro_id);
+      return NextResponse.json({ ...product, pro_brand: brandMap.get(product.pro_id) ?? product.pro_brand ?? '' });
     }
 
     // Build where clause for filtering
@@ -93,7 +133,8 @@ export async function GET(request) {
         select: dropdownSelect,
         orderBy: { created_at: 'desc' }
       });
-      return NextResponse.json(products);
+      const brandMap = await fetchBrandMap(branchId);
+      return NextResponse.json(products.map((p) => ({ ...p, pro_brand: brandMap.get(p.pro_id) ?? p.pro_brand ?? '' })));
     }
 
     try {
@@ -132,7 +173,8 @@ export async function GET(request) {
         orderBy: { created_at: 'desc' },
       });
 
-      return NextResponse.json(products);
+      const brandMap = await fetchBrandMap(branchId);
+      return NextResponse.json(products.map((p) => ({ ...p, pro_brand: brandMap.get(p.pro_id) ?? p.pro_brand ?? '' })));
     } catch (includeError) {
       console.error('❌ Error with include:', includeError);
       // Fallback to simple query
@@ -140,7 +182,8 @@ export async function GET(request) {
         where: whereClause,
         orderBy: { created_at: 'desc' },
       });
-      return NextResponse.json(products);
+      const brandMap = await fetchBrandMap(branchId);
+      return NextResponse.json(products.map((p) => ({ ...p, pro_brand: brandMap.get(p.pro_id) ?? p.pro_brand ?? '' })));
     }
   } catch (err) {
     console.error('❌ Error fetching products:', err);
@@ -267,8 +310,10 @@ export async function POST(request) {
       }
     });
 
+    const savedBrand = await saveProductBrand(newProduct.pro_id, body.pro_brand);
+
     console.log('✅ Product created successfully');
-    return NextResponse.json(createdProductWithRelations, { status: 201 });
+    return NextResponse.json({ ...createdProductWithRelations, pro_brand: savedBrand ?? '' }, { status: 201 });
   } catch (err) {
     console.error('❌ Error creating product:', err);
     return errorResponse('Failed to create product', 500);
@@ -302,18 +347,21 @@ export async function PUT(request) {
       });
     }
 
-    // Prepare update data
+    // Prepare update data (preserve explicit 0 values and decimals)
+    const parseOptFloat = (v) => (v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v)) ? parseFloat(v) : undefined);
+    const parseOptInt = (v) => (v !== undefined && v !== null && v !== '' && !Number.isNaN(Number(v)) ? parseInt(v, 10) : undefined);
+
     const updateData = {
-      pro_title: body.pro_title?.trim(),
-      pro_description: body.pro_description?.trim(),
-      pro_cost_price: body.pro_cost_price ? parseFloat(body.pro_cost_price) : undefined,
-      pro_sale_price: body.pro_sale_price ? parseFloat(body.pro_sale_price) : undefined,
-      pro_baser_price: body.pro_baser_price ? parseFloat(body.pro_baser_price) : undefined,
-      pro_crate: body.pro_crate ? parseFloat(body.pro_crate) : undefined,
-      pro_stock_qnty: body.pro_stock_qnty ? parseInt(body.pro_stock_qnty) : undefined,
-      low_stock_quantity: body.low_stock_quantity !== undefined ? parseInt(body.low_stock_quantity) : undefined,
-      pro_unit: body.pro_unit?.trim(),
-      pro_packing: body.pro_packing?.trim(),
+      pro_title: body.pro_title !== undefined ? body.pro_title?.trim() : undefined,
+      pro_description: body.pro_description !== undefined ? body.pro_description?.trim() : undefined,
+      pro_cost_price: parseOptFloat(body.pro_cost_price),
+      pro_sale_price: parseOptFloat(body.pro_sale_price),
+      pro_baser_price: parseOptFloat(body.pro_baser_price),
+      pro_crate: parseOptFloat(body.pro_crate),
+      pro_stock_qnty: parseOptFloat(body.pro_stock_qnty),
+      low_stock_quantity: parseOptInt(body.low_stock_quantity),
+      pro_unit: body.pro_unit !== undefined ? body.pro_unit?.trim() : undefined,
+      pro_packing: body.pro_packing !== undefined ? (body.pro_packing?.trim() || null) : undefined,
       updated_by: user.user_id,
     };
 
@@ -374,6 +422,10 @@ export async function PUT(request) {
       }
     });
 
+    const savedBrand = body.pro_brand !== undefined
+      ? await saveProductBrand(updatedProduct.pro_id, body.pro_brand)
+      : (await fetchBrandMap(updatedProduct.branch_id, updatedProduct.pro_id)).get(updatedProduct.pro_id) ?? '';
+
     if (body.store_id && body.pro_stock_qnty !== undefined) {
       await updateStoreStock(
         parseInt(body.store_id),
@@ -416,10 +468,10 @@ export async function PUT(request) {
           }
         }
       });
-      return NextResponse.json(finalProduct);
+      return NextResponse.json({ ...finalProduct, pro_brand: savedBrand ?? '' });
     }
 
-    return NextResponse.json(updatedProduct);
+    return NextResponse.json({ ...updatedProduct, pro_brand: savedBrand ?? '' });
   } catch (err) {
     console.error('❌ Error updating product:', err);
     return errorResponse('Failed to update product', 500);

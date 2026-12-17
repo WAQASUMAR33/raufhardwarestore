@@ -1162,8 +1162,9 @@ export default function SalesPageContent() {
       showSnackbar('Please select a product', 'error');
       return;
     }
-    if (!formSelectedStore) {
-      showSnackbar('Please select a store', 'error');
+    const effectiveStore = formSelectedStore || stores?.[0] || null;
+    if (!effectiveStore) {
+      showSnackbar('No store available. Please create a store first.', 'error');
       return;
     }
     if (productFormData.quantity <= 0) {
@@ -1180,8 +1181,8 @@ export default function SalesPageContent() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       pro_id: formSelectedProduct.pro_id,
       pro_title: formSelectedProduct.pro_title,
-      storeid: formSelectedStore.storeid,
-      store_name: formSelectedStore.store_name,
+      storeid: effectiveStore.storeid,
+      store_name: effectiveStore.store_name,
       quantity: productFormData.quantity,
       rate: productFormData.rate,
       amount: productFormData.amount,

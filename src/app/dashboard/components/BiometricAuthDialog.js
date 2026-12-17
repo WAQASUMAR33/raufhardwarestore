@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
 import { SampleFormat } from '@digitalpersona/devices';
 import { persistSessionUser } from '@/lib/branch-client';
+import { BIOMETRIC_AUTH_ENABLED } from '@/app/hooks/usePinAuth';
 
 // Only load the reader stack when the user opens the Fingerprint tab (avoids
 // "Cannot reach … Agent" on every confirm dialog for PIN-only users).
@@ -49,7 +50,7 @@ export default function BiometricAuthDialog({ open, onSuccess, onClose, embedded
   const showFingerprint = currentUser ? (currentUser.fingerprint_enrolled !== false) : true;
 
   useEffect(() => {
-    if (!open) return;
+    if (!BIOMETRIC_AUTH_ENABLED || !open) return;
     const user = getCurrentUser();
     setCurrentUser(user);
     setPin('');
@@ -88,7 +89,7 @@ export default function BiometricAuthDialog({ open, onSuccess, onClose, embedded
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!BIOMETRIC_AUTH_ENABLED || !open) return;
     if (!showFingerprint && currentUser) {
       setAuthMode('pin');
     }
@@ -180,7 +181,7 @@ export default function BiometricAuthDialog({ open, onSuccess, onClose, embedded
     }
   }
 
-  if (!open) return null;
+  if (!BIOMETRIC_AUTH_ENABLED || !open) return null;
 
   const card = (
       <div

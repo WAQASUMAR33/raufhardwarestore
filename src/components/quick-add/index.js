@@ -10,3 +10,4 @@ export { default as AddCustomerSubCategoryModal } from './AddCustomerSubCategory
 export { default as AddProductModal } from './AddProductModal';
 export { default as AddCategoryModal } from './AddCategoryModal';
 export { default as AddSubCategoryModal } from './AddSubCategoryModal';
+export { default as AddBrandModal } from './AddBrandModal';

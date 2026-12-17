@@ -62,6 +62,7 @@ export const SYSTEM_PAGES = [
 
   { id: 'categories', name: 'Category Management', section: 'Products', path: '/dashboard/categories' },
   { id: 'sub-categories', name: 'Sub Category Management', section: 'Products', path: '/dashboard/subcategories' },
+  { id: 'brands', name: 'Brand Management', section: 'Products', path: '/dashboard/brands' },
   { id: 'products', name: 'Product List', section: 'Products', path: '/dashboard/products' },
 
   { id: 'expense-titles', name: 'Expense Titles', section: 'Finance', path: '/dashboard/expense-titles' },

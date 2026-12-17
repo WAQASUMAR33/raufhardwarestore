@@ -17,9 +17,11 @@ import { IconButton, Tooltip } from '@mui/material';
 import ReusableFormDialog from '../dialogs/ReusableFormDialog';
 import { CategoryFormDialog } from './CategoryForm';
 import { SubCategoryFormDialog } from './SubCategoryForm';
+import { BrandFormDialog } from './BrandForm';
 
 const INITIAL_PRODUCT_STATE = {
   pro_title: '',
+  pro_brand: '',
   pro_description: '',
   cat_id: '',
   sub_cat_id: '',
@@ -59,10 +61,12 @@ export function ProductForm({
   });
   const [categories, setCategories] = useState(Array.isArray(externalCategories) ? externalCategories : []);
   const [subcategories, setSubcategories] = useState(Array.isArray(externalSubcategories) ? externalSubcategories : []);
+  const [brands, setBrands] = useState([]);
   const [stores, setStores] = useState(Array.isArray(externalStores) ? externalStores : []);
   const [fieldErrors, setFieldErrors] = useState({});
   const [catDialogOpen, setCatDialogOpen] = useState(false);
   const [subCatDialogOpen, setSubCatDialogOpen] = useState(false);
+  const [brandDialogOpen, setBrandDialogOpen] = useState(false);
   const submittingRef = useRef(false);
 
   useEffect(() => {
@@ -117,6 +121,13 @@ export function ProductForm({
               })
           );
         }
+        tasks.push(
+          fetch('/api/brands')
+            .then((r) => (r.ok ? r.json() : []))
+            .then((d) => {
+              if (active && Array.isArray(d)) setBrands(d);
+            })
+        );
         await Promise.allSettled(tasks);
       } catch {
         /* ignore network lookup errors */
@@ -163,6 +174,7 @@ export function ProductForm({
     try {
       const payload = {
         pro_title: formData.pro_title.trim(),
+        pro_brand: formData.pro_brand.trim() || null,
         pro_description: formData.pro_description.trim() || '',
         cat_id: parseInt(formData.cat_id, 10),
         sub_cat_id: parseInt(formData.sub_cat_id, 10),
@@ -224,6 +236,65 @@ export function ProductForm({
             />
           </Box>
           <Box sx={{ minWidth: 0 }}>
+            <Box sx={{ display: 'flex', gap: 0.75, alignItems: 'flex-start' }}>
+              <Autocomplete
+                freeSolo
+                fullWidth
+                size="small"
+                options={brands.map((b) => b.brand_name).filter(Boolean)}
+                value={formData.pro_brand || ''}
+                onChange={(_, val) => setField('pro_brand', val || '')}
+                onInputChange={(_, val) => setField('pro_brand', val || '')}
+                disabled={disabled}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Brand"
+                    placeholder="Select or type brand"
+                  />
+                )}
+              />
+              <Tooltip title="Add New Brand">
+                <IconButton
+                  size="small"
+                  onClick={() => setBrandDialogOpen(true)}
+                  disabled={disabled}
+                  sx={{
+                    border: '1px solid #CBD5E1',
+                    borderRadius: 0,
+                    width: 44,
+                    height: 44,
+                    color: '#0F766E',
+                    bgcolor: '#F8FAFC',
+                    '&:hover': { bgcolor: '#F0FDFA', borderColor: '#0F766E' },
+                  }}
+                >
+                  <AddIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Open Brands Page (new tab)">
+                <IconButton
+                  component="a"
+                  href="/dashboard/brands"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  size="small"
+                  sx={{
+                    border: '1px solid #CBD5E1',
+                    borderRadius: 0,
+                    width: 44,
+                    height: 44,
+                    color: '#64748B',
+                    bgcolor: '#F8FAFC',
+                    '&:hover': { bgcolor: '#F0FDFA', color: '#0F766E', borderColor: '#0F766E' },
+                  }}
+                >
+                  <OpenInNewIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          </Box>
+          <Box sx={{ minWidth: 0, gridColumn: { md: '1 / -1' } }}>
             <TextField
               fullWidth
               size="small"
@@ -511,6 +582,21 @@ export function ProductForm({
           }));
           setFieldErrors((prev) => ({ ...prev, cat_id: '', sub_cat_id: '' }));
           onSubCategoryCreated?.(createdSub);
+        }}
+      />
+
+      {/* Nested Brand creation */}
+      <BrandFormDialog
+        open={brandDialogOpen}
+        onClose={() => setBrandDialogOpen(false)}
+        onSuccess={(createdBrand) => {
+          if (createdBrand) {
+            setBrands((prev) => [
+              createdBrand,
+              ...prev.filter((b) => Number(b.brand_id) !== Number(createdBrand.brand_id)),
+            ]);
+            setField('pro_brand', createdBrand.brand_name || '');
+          }
         }}
       />
     </>
