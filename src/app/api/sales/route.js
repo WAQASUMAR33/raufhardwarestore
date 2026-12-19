@@ -710,8 +710,19 @@ export async function GET(request) {
           console.warn('Could not compute previous customer balance for sale in GET', sale.sale_id, err.message);
         }
 
+        let resolvedSaleMode = sale.sale_mode || null;
+        if (!resolvedSaleMode && sale.sale_id) {
+          try {
+            const modeRows = await prisma.$queryRaw`SELECT sale_mode FROM sales WHERE sale_id = ${sale.sale_id} LIMIT 1`;
+            resolvedSaleMode = modeRows?.[0]?.sale_mode || 'RETAIL';
+          } catch {
+            resolvedSaleMode = 'RETAIL';
+          }
+        }
+
         const saleWithBillNumber = { 
           ...sale, 
+          sale_mode: resolvedSaleMode || 'RETAIL',
           notes: sale.notes || sale.reference || null,
           bill_number: sale.bill_number ?? null,
           transport_details: transportDetails,
@@ -1077,8 +1088,26 @@ export async function GET(request) {
 
         const sales = await prisma.sale.findMany(findOptions);
 
+        let saleModeById = {};
+        if (sales.length > 0 && sales.some((s) => !s.sale_mode)) {
+          try {
+            const ids = sales.map((s) => Number(s.sale_id)).filter((n) => Number.isFinite(n));
+            if (ids.length > 0) {
+              const rows = await prisma.$queryRawUnsafe(
+                `SELECT sale_id, sale_mode FROM sales WHERE sale_id IN (${ids.join(',')})`
+              );
+              for (const r of rows || []) {
+                saleModeById[Number(r.sale_id)] = r.sale_mode || 'RETAIL';
+              }
+            }
+          } catch {
+            // ignore if sale_mode column not migrated yet
+          }
+        }
+
         const salesWithBillNumber = sales.map(s => ({
           ...s,
+          sale_mode: s.sale_mode || saleModeById[Number(s.sale_id)] || 'RETAIL',
           notes: s.reference || s.notes || null,
           bill_number: s.bill_number ?? null
         }));
@@ -1405,6 +1434,7 @@ export async function POST(request) {
       labour_charges, // Added labour_charges field
       shipping_amount,
       bill_type,
+      sale_mode,
       reference,
       sale_details,
       transport_details,
@@ -1685,6 +1715,17 @@ export async function POST(request) {
         } else {
           throw storeIdError;
         }
+      }
+
+      const normalizedSaleMode =
+        String(sale_mode || 'RETAIL').trim().toUpperCase() === 'WHOLESALE'
+          ? 'WHOLESALE'
+          : 'RETAIL';
+      try {
+        await tx.$executeRaw`UPDATE sales SET sale_mode = ${normalizedSaleMode} WHERE sale_id = ${sale.sale_id}`;
+        sale.sale_mode = normalizedSaleMode;
+      } catch {
+        sale.sale_mode = normalizedSaleMode;
       }
 
       const detailRows = sale_details.map((detail) => ({
@@ -2399,6 +2440,7 @@ export async function PUT(request) {
       shipping_amount,
       labour_charges = 0,
       bill_type,
+      sale_mode,
       reference,
       sale_details,
       transport_details,
@@ -2685,6 +2727,17 @@ export async function PUT(request) {
           updated_by: validatedUpdatedBy
         }
       });
+
+      if (sale_mode !== undefined && sale_mode !== null && String(sale_mode).trim() !== '') {
+        const normalizedPutSaleMode =
+          String(sale_mode).trim().toUpperCase() === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL';
+        try {
+          await tx.$executeRaw`UPDATE sales SET sale_mode = ${normalizedPutSaleMode} WHERE sale_id = ${id}`;
+          sale.sale_mode = normalizedPutSaleMode;
+        } catch {
+          sale.sale_mode = normalizedPutSaleMode;
+        }
+      }
 
       // 3d. Create new sale details
       const finalStoreId = store_id ? parseInt(store_id) : existingSale.store_id;

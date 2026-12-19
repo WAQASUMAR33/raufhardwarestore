@@ -15,7 +15,16 @@ import {
   ReceiptBrandingHeader,
   ReceiptNotesFooter,
   CommercialInvoiceDocument,
+  InvoiceCopySelector,
+  resolveCopyBadgeColor,
+  SaleModeToggle,
 } from '@/components/shared';
+import {
+  normalizeSaleMode,
+  formatSaleModeLabel,
+  getProductRateForMode,
+  getProductPurchaseRate,
+} from '@/lib/pricing-helper';
 import {
   QuickAddToolbar,
   QuickAddFieldLinks,
@@ -167,6 +176,7 @@ function buildOrderReceiptBill({
   selectedBankAccount,
   totalShippingAmount,
   billType,
+  saleMode = 'RETAIL',
   productTableData,
   createdAt,
 }) {
@@ -183,6 +193,7 @@ function buildOrderReceiptBill({
     bank_title: selectedBankAccount?.cus_name || null,
     shipping_amount: totalShippingAmount,
     bill_type: billType || 'ORDER',
+    sale_mode: saleMode || 'RETAIL',
     reference: paymentData.notes || null,
     created_at: createdAt || new Date().toISOString(),
     previous_balance: prevBalanceAtSave,
@@ -808,6 +819,47 @@ function OrdersPageContent() {
 
   // Bill type state
   const [billType, setBillType] = useState(initialType);
+  // Retail vs Wholesale sale mode & Ctrl+Z Purchase Rate toggle
+  const [saleMode, setSaleMode] = useState('RETAIL');
+  const [showPurchaseRate, setShowPurchaseRate] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'z') {
+        e.preventDefault();
+        setShowPurchaseRate((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleSaleModeChange = (nextMode) => {
+    const normalized = normalizeSaleMode(nextMode);
+    setSaleMode(normalized);
+    if (formSelectedProduct) {
+      const nextRate = getProductRateForMode(formSelectedProduct, normalized);
+      const qty = parseFloat(productFormData.quantity) || 1;
+      setProductFormData((prev) => ({
+        ...prev,
+        rate: nextRate,
+        amount: Number((qty * nextRate).toFixed(2)),
+      }));
+    }
+    setProductTableData((prev) =>
+      prev.map((row) => {
+        const catalogProd = (products || []).find((p) => Number(p.pro_id) === Number(row.pro_id));
+        if (!catalogProd) return row;
+        const nextRate = getProductRateForMode(catalogProd, normalized);
+        const qty = parseFloat(row.quantity) || 0;
+        return {
+          ...row,
+          rate: nextRate,
+          amount: Number((qty * nextRate).toFixed(2)),
+        };
+      })
+    );
+  };
 
   // Customer creation popup state
   const [customerPopupOpen, setCustomerPopupOpen] = useState(false);
@@ -1312,7 +1364,7 @@ function OrdersPageContent() {
     setFormSelectedProduct(selectedProduct);
 
     if (selectedProduct) {
-      const saleRate = parseFloat(selectedProduct.pro_sale_price) || parseFloat(selectedProduct.pro_baser_price) || 0;
+      const saleRate = getProductRateForMode(selectedProduct, saleMode);
       // Update product form data with selected product details
       setProductFormData(prev => ({
         ...prev,
@@ -1513,7 +1565,7 @@ function OrdersPageContent() {
   const handleOrderProductScanned = useCallback(
     (matchedProduct, { mergeDuplicates }) => {
       const targetStore = formSelectedStore || (stores && stores.length > 0 ? stores[0] : null);
-      const defaultRate = parseFloat(matchedProduct.pro_sale_price || 0);
+      const defaultRate = getProductRateForMode(matchedProduct, saleMode);
       const availStock = parseFloat(matchedProduct.pro_stock_qnty || 0);
 
       if (mergeDuplicates) {
@@ -1632,6 +1684,7 @@ function OrdersPageContent() {
 
   const resetOrderCreateForm = useCallback(() => {
     setEditSaleId(null);
+    setSaleMode('RETAIL');
     setFormSelectedCustomer(null);
     setSelectedCustomerType(null);
     setFormSelectedStore(stores.length > 0 ? stores[0] : null);
@@ -1788,6 +1841,7 @@ function OrdersPageContent() {
         labour_charges: parseFloat(paymentData.labour) || 0, // Include labour charges
         shipping_amount: totalShippingAmount, // Include both transport and delivery charges
         bill_type: billType || 'ORDER',
+        sale_mode: saleMode || 'RETAIL',
         reference: paymentData.notes || null,
         previous_balance: prevBalanceAtSave,
         is_loaded_order: paymentData.isLoadedOrder || false, // Flag for converted orders
@@ -1825,6 +1879,7 @@ function OrdersPageContent() {
           selectedBankAccount,
           totalShippingAmount,
           billType,
+          saleMode,
           productTableData,
         }));
         setReceiptDialogOpen(true);
@@ -2667,6 +2722,7 @@ function OrdersPageContent() {
 
     const meta = [
       { label: 'ORDER NO.:', value: getBillDisplayNo(bill) },
+      { label: 'SALE TYPE:', value: formatSaleModeLabel(bill.sale_mode) },
       { label: 'DATE:', value: dateStr },
       { label: 'TIME:', value: timeStr },
       { label: 'CREATED BY:', value: getCreatedByName(bill, currentUser) || '—' },
@@ -2710,7 +2766,7 @@ function OrdersPageContent() {
     return {
       docTitle: 'Order Invoice',
       copyLabel: copyType,
-      badgeColor: copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0',
+      badgeColor: resolveCopyBadgeColor(copyType),
       customer: {
         name: bill.customer?.cus_name || 'Walk-in Customer',
         nameUrdu: bill.customer?.name_urdu || '',
@@ -3071,6 +3127,7 @@ function OrdersPageContent() {
       // 6. Set Edit Mode
       // Preserve the original bill_type (e.g. ORDER) so we edit the order instead of converting it
       setBillType(saleData.bill_type || 'ORDER');
+      setSaleMode(normalizeSaleMode(saleData.sale_mode));
       setEditSaleId(saleData.sale_id);
 
       // Initialize screen stack with edit data
@@ -3240,6 +3297,12 @@ function OrdersPageContent() {
                 </Typography>
               </Box>
             </Box>
+            <SaleModeToggle
+              value={saleMode}
+              onChange={handleSaleModeChange}
+              variant="light"
+              label="BILL TYPE:"
+            />
           </Box>
 
           <QuickAddToolbar
@@ -3846,6 +3909,29 @@ function OrdersPageContent() {
               </Box>
 
               {/* Product Table — Excel-style editable grid with 4-way arrow & Enter navigation */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75, flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569' }}>
+                  Active Pricing: <strong>{formatSaleModeLabel(saleMode)}</strong>
+                </Typography>
+                <Typography
+                  variant="caption"
+                  onClick={() => setShowPurchaseRate((prev) => !prev)}
+                  sx={{
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    px: 1,
+                    py: 0.25,
+                    border: '1px solid',
+                    borderColor: showPurchaseRate ? '#0284C7' : '#CBD5E1',
+                    bgcolor: showPurchaseRate ? '#E0F2FE' : '#F8FAFC',
+                    color: showPurchaseRate ? '#0369A1' : '#64748B',
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                  }}
+                >
+                  Ctrl + Z: Purchase Rate {showPurchaseRate ? 'VISIBLE' : 'HIDDEN'}
+                </Typography>
+              </Box>
               <TableContainer
                 component={Paper}
                 data-grid-container="true"
@@ -3983,6 +4069,11 @@ function OrdersPageContent() {
                                 }}
                                 inputProps={{ ...gridNavProps(index, 'rate'), min: 0, step: 'any' }}
                               />
+                              {showPurchaseRate && (
+                                <Typography variant="caption" sx={{ color: '#0369A1', display: 'block', mt: 0.35, fontWeight: 700, fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}>
+                                  P.Rate: {fmtAmt(getProductPurchaseRate(product, products))}
+                                </Typography>
+                              )}
                               {belowCost && (
                                 <Typography variant="caption" sx={{ color: '#dc2626', display: 'block', mt: 0.25, fontWeight: 600, fontSize: '0.68rem' }}>
                                   Below cost ({fmtAmt(costPrice)})
@@ -4620,24 +4711,7 @@ function OrdersPageContent() {
           <DialogContent sx={{ p: 0, bgcolor: 'white' }}>
             {currentBillData && (
               <>
-                <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-                  <Button
-                    size="small"
-                    variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                    onClick={() => setReceiptCopyType('OFFICE COPY')}
-                    sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-                  >
-                    Office Copy
-                  </Button>
-                  <Button
-                    size="small"
-                    variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                    onClick={() => setReceiptCopyType('CUSTOMER COPY')}
-                    sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-                  >
-                    Customer Copy
-                  </Button>
-                </Box>
+                <InvoiceCopySelector value={receiptCopyType} onChange={setReceiptCopyType} />
                 <CommercialInvoiceDocument
                   id="receipt-preview"
                   className="thermal-receipt"
@@ -4646,33 +4720,46 @@ function OrdersPageContent() {
               </>
             )}
           </DialogContent>
-          <DialogActions sx={{ p: 3, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0' }} className="no-print">
+          <DialogActions sx={{ p: 2, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0', flexWrap: 'wrap', gap: 1 }} className="no-print">
             <Button
               onClick={handleCloseReceipt}
               variant="outlined"
-              sx={{ minWidth: 100 }}
+              sx={{ minWidth: 90, borderRadius: 0 }}
             >
               Close
             </Button>
             <Button
               variant="contained"
               startIcon={<PrintIcon />}
-              sx={{
-                minWidth: 150,
-                bgcolor: 'primary.main',
-                '&:hover': { bgcolor: 'primary.dark' }
-              }}
-              onClick={() => handlePrintBill('A4', true)}
+              sx={{ minWidth: 150, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+              onClick={() => { setReceiptCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
             >
-              Print A5
+              Print Office Copy
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<PrintIcon />}
+              sx={{ minWidth: 165, bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+              onClick={() => { setReceiptCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+            >
+              Print Customer Copy
+            </Button>
+            <Button
+              variant="contained"
+              startIcon={<PrintIcon />}
+              sx={{ minWidth: 145, bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+              onClick={() => { setReceiptCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+            >
+              Print Staff Copy
             </Button>
             <Button
               variant="contained"
               startIcon={<PrintIcon />}
               sx={{
-                minWidth: 150,
-                bgcolor: '#fd7e14',
-                '&:hover': { bgcolor: '#e8690b' }
+                minWidth: 135,
+                bgcolor: '#475569',
+                '&:hover': { bgcolor: '#334155' },
+                borderRadius: 0,
               }}
               onClick={() => handlePrintBill('THERMAL', true)}
             >
@@ -5341,24 +5428,7 @@ function OrdersPageContent() {
         <DialogContent sx={{ p: 0, bgcolor: 'white' }}>
           {selectedBill && (
             <>
-              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('OFFICE COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-                >
-                  Office Copy
-                </Button>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-                >
-                  Customer Copy
-                </Button>
-              </Box>
+              <InvoiceCopySelector value={receiptCopyType} onChange={setReceiptCopyType} />
               <CommercialInvoiceDocument
                 id="order-bill-dialog-printable"
                 {...buildOrderCommercialReceiptProps(selectedBill, receiptCopyType)}
@@ -5366,25 +5436,37 @@ function OrdersPageContent() {
             </>
           )}
         </DialogContent>
-        <DialogActions sx={{ p: 3, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0' }} className="no-print">
+        <DialogActions sx={{ p: 2, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0', flexWrap: 'wrap', gap: 1 }} className="no-print">
           <Button
             onClick={handleCloseBillDialog}
             variant="outlined"
-            sx={{ minWidth: 100 }}
+            sx={{ minWidth: 90, borderRadius: 0 }}
           >
             Close
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
-            sx={{
-              minWidth: 150,
-              bgcolor: 'primary.main',
-              '&:hover': { bgcolor: 'primary.dark' }
-            }}
-            onClick={() => handlePrintBill('EXISTING')}
+            sx={{ minWidth: 150, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('EXISTING'), 120); }}
           >
-            Print Bill
+            Print Office Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 165, bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('EXISTING'), 120); }}
+          >
+            Print Customer Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 145, bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('EXISTING'), 120); }}
+          >
+            Print Staff Copy
           </Button>
           <Button
             variant="contained"

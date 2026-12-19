@@ -23,7 +23,16 @@ import {
   ReceiptBrandingHeader,
   ReceiptNotesFooter,
   CommercialInvoiceDocument,
+  InvoiceCopySelector,
+  resolveCopyBadgeColor,
+  SaleModeToggle,
 } from '@/components/shared';
+import {
+  normalizeSaleMode,
+  formatSaleModeLabel,
+  getProductRateForMode,
+  getProductPurchaseRate,
+} from '@/lib/pricing-helper';
 import {
   handleGridKeyDown,
   gridNavProps,
@@ -1119,6 +1128,48 @@ function SalesPageContent() {
     return params.get('type') === 'return' ? 'SALE_RETURN' : 'BILL';
   });
 
+  // Retail vs Wholesale sale mode & Ctrl+Z Purchase Rate reveal toggle
+  const [saleMode, setSaleMode] = useState('RETAIL');
+  const [showPurchaseRate, setShowPurchaseRate] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'z') {
+        e.preventDefault();
+        setShowPurchaseRate((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleSaleModeChange = (nextMode) => {
+    const normalized = normalizeSaleMode(nextMode);
+    setSaleMode(normalized);
+    if (formSelectedProduct) {
+      const nextRate = getProductRateForMode(formSelectedProduct, normalized);
+      const qty = parseFloat(productFormData.quantity) || 1;
+      setProductFormData((prev) => ({
+        ...prev,
+        rate: nextRate,
+        amount: Number((qty * nextRate).toFixed(0)),
+      }));
+    }
+    setProductTableData((prev) =>
+      prev.map((row) => {
+        const catalogProd = (products || []).find((p) => Number(p.pro_id) === Number(row.pro_id));
+        if (!catalogProd) return row;
+        const nextRate = getProductRateForMode(catalogProd, normalized);
+        const qty = parseFloat(row.quantity) || 0;
+        return {
+          ...row,
+          rate: nextRate,
+          amount: Number((qty * nextRate).toFixed(0)),
+        };
+      })
+    );
+  };
+
   // URL shortcuts: sale return or explicit ?view=create only (sidebar opens list)
   useEffect(() => {
     const viewParam = searchParams?.get('view');
@@ -1132,6 +1183,7 @@ function SalesPageContent() {
 
     if (viewParam === 'create') {
       setBillType('BILL');
+    setSaleMode('RETAIL');
       setCurrentView('create');
       return;
     }
@@ -1515,6 +1567,7 @@ function SalesPageContent() {
     setProductTableData([]);
     setPaymentData({ ...EMPTY_PAYMENT_DATA });
     setBillType('BILL');
+    setSaleMode('RETAIL');
     setProductFormData({ ...EMPTY_PRODUCT_FORM_DATA });
     setNewTransport({ amount: 0, accountId: '' });
     // Note: transportAccounts are global and should not be cleared
@@ -1684,8 +1737,8 @@ function SalesPageContent() {
     setFormSelectedProduct(selectedProduct);
 
     if (selectedProduct) {
-      // Update product form data with selected product details
-      const defaultRate = parseFloat(selectedProduct.pro_sale_price) || 0;
+      // Update product form data with selected product details (Retail or Wholesale rate)
+      const defaultRate = getProductRateForMode(selectedProduct, saleMode);
       setProductFormData(prev => ({
         ...prev,
         quantity: 1, // Default quantity to 1
@@ -2561,6 +2614,7 @@ function SalesPageContent() {
             setPaymentData({ ...EMPTY_PAYMENT_DATA });
             setSelectedSaleForReturnMain(null);
             setBillType('BILL');
+    setSaleMode('RETAIL');
             fetchData({ mode: 'list', silent: true });
           }, 1000);
         } else {
@@ -2680,6 +2734,7 @@ function SalesPageContent() {
         labour_charges: labourChargesValue, // Include labour charges
         shipping_amount: totalShippingAmount, // Include both transport and delivery charges
         bill_type: billType || 'BILL',
+        sale_mode: saleMode || 'RETAIL',
         reference: paymentData.notes || null,
         is_loaded_order: paymentData.isLoadedOrder || !!loadedOrderId, // Flag to indicate if this is a loaded order
         order_id: loadedOrderId || null, // Pass order_id to backend for direct conversion
@@ -2933,6 +2988,7 @@ function SalesPageContent() {
           setPaymentData({ ...EMPTY_PAYMENT_DATA });
           setTransportOptions([]);
           setBillType('BILL');
+    setSaleMode('RETAIL');
           setCurrentView('list');
           fetchData({ mode: 'list', silent: true });
           showSnackbar(`Sale updated successfully! Ledger adjusted.${promiseSnackSuffix}`, 'success');
@@ -5217,6 +5273,7 @@ function SalesPageContent() {
 
     const meta = [
       { label: isReturn ? 'RET. NO.:' : 'INV. NO.:', value: getBillDisplayNo(bill) },
+      ...(!isReturn ? [{ label: 'SALE TYPE:', value: formatSaleModeLabel(bill.sale_mode) }] : []),
       { label: 'DATE:', value: formatDatePK(bill?.created_at) || '—' },
       { label: 'TIME:', value: formatTimePK(bill?.created_at) || '—' },
       { label: 'CREATED BY:', value: getCreatedByName(bill, currentUser) || '—' },
@@ -5289,7 +5346,7 @@ function SalesPageContent() {
     return {
       docTitle: isReturn ? 'Sale Return Invoice' : 'Commercial Invoice',
       copyLabel: copyType,
-      badgeColor: isReturn ? '#DC2626' : (copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0'),
+      badgeColor: resolveCopyBadgeColor(copyType, isReturn),
       customer: {
         name: bill.customer?.cus_name || 'Walk-in Customer',
         nameUrdu: bill.customer?.name_urdu || '',
@@ -5591,8 +5648,9 @@ function SalesPageContent() {
       const store = stores.find(s => s.storeid === finalStoreId);
       setFormSelectedStore(store || (stores.length > 0 ? stores[0] : null));
 
-      // Bill type
+      // Bill type & Retail/Wholesale mode
       setBillType(fullSale.bill_type === 'SALE_RETURN' ? 'BILL' : (fullSale.bill_type || 'BILL'));
+      setSaleMode(normalizeSaleMode(fullSale.sale_mode));
 
       // Product rows
       setProductTableData(getSaleDetailsForCart(fullSale.sale_details || []).map((detail, index) => {
@@ -5987,7 +6045,16 @@ function SalesPageContent() {
                     </Box>
                   </Box>
 
-                  <Autocomplete
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+                    {billType !== 'SALE_RETURN' && (
+                      <SaleModeToggle
+                        value={saleMode}
+                        onChange={handleSaleModeChange}
+                        variant="onDark"
+                        label="BILL TYPE:"
+                      />
+                    )}
+                    <Autocomplete
                     size="small"
                     options={['BILL', 'SALE_RETURN']}
                     value={billType ?? 'BILL'}
@@ -6008,11 +6075,11 @@ function SalesPageContent() {
                         variant="standard"
                         onFocus={(e) => e.target.select()}
                         sx={{
-                          minWidth: 200,
+                          minWidth: 160,
                           '& .MuiInputBase-input': {
                             color: 'white',
                             fontWeight: 'bold',
-                            fontSize: '1.1rem',
+                            fontSize: '1rem',
                             paddingRight: 2
                           },
                           '& .MuiInput-underline:before': { borderBottomColor: 'rgba(255,255,255,0.7)' },
@@ -6022,6 +6089,7 @@ function SalesPageContent() {
                       />
                     )}
                   />
+                  </Box>
                 </Box>
 
               </Box>
@@ -6303,8 +6371,8 @@ function SalesPageContent() {
                     sx={{
                       width: '100%',
                       minWidth: 0,
-                      '& .MuiAutocomplete-popupIndicator': { color: 'white' },
-                      '& .MuiAutocomplete-clearIndicator': { color: 'white' }
+                      '& .MuiAutocomplete-popupIndicator': { color: '#000000' },
+                      '& .MuiAutocomplete-clearIndicator': { color: '#000000' }
                     }}
                     onKeyDown={(e) => {
                       commitDropdownOnTab(
@@ -6416,15 +6484,16 @@ function SalesPageContent() {
                         placeholder="Search by name, phone, address, city, reference"
                         onFocus={(e) => e.target.select()}
                         sx={{
-                          bgcolor: '#2e7d32',
+                          bgcolor: '#FFFFFF',
                           width: '100%',
                           minWidth: 0,
                           borderRadius: 0,
                           '& .MuiOutlinedInput-root': {
                             height: 40,
+                            bgcolor: '#FFFFFF',
                             fontSize: '0.95rem',
-                            color: 'white !important',
-                            WebkitTextFillColor: 'white !important',
+                            color: '#000000 !important',
+                            WebkitTextFillColor: '#000000 !important',
                             '& fieldset': {
                               borderColor: '#1b5e20',
                               borderWidth: '2px'
@@ -6438,11 +6507,11 @@ function SalesPageContent() {
                           },
                           '& .MuiInputBase-input': {
                             fontWeight: 'bold',
-                            color: 'white !important',
-                            WebkitTextFillColor: 'white !important',
+                            color: '#000000 !important',
+                            WebkitTextFillColor: '#000000 !important',
                             '&::placeholder': {
-                              color: 'rgba(255, 255, 255, 0.7) !important',
-                              WebkitTextFillColor: 'rgba(255, 255, 255, 0.7) !important',
+                              color: '#64748b !important',
+                              WebkitTextFillColor: '#64748b !important',
                               opacity: 1
                             }
                           }
@@ -6760,6 +6829,29 @@ function SalesPageContent() {
               </Box>
 
               {/* Product Table */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75, flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569' }}>
+                  Active Pricing: <strong>{formatSaleModeLabel(saleMode)}</strong>
+                </Typography>
+                <Typography
+                  variant="caption"
+                  onClick={() => setShowPurchaseRate((prev) => !prev)}
+                  sx={{
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    px: 1,
+                    py: 0.25,
+                    border: '1px solid',
+                    borderColor: showPurchaseRate ? '#0284C7' : '#CBD5E1',
+                    bgcolor: showPurchaseRate ? '#E0F2FE' : '#F8FAFC',
+                    color: showPurchaseRate ? '#0369A1' : '#64748B',
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                  }}
+                >
+                  Ctrl + Z: Purchase Rate {showPurchaseRate ? 'VISIBLE' : 'HIDDEN'}
+                </Typography>
+              </Box>
               <TableContainer
                 component={Paper}
                 data-grid-container
@@ -6888,6 +6980,11 @@ function SalesPageContent() {
                                       }}
                                       inputProps={{ min: 0, step: 'any', ...gridNavProps(index, 'rate') }}
                                     />
+                                    {showPurchaseRate && (
+                                      <Typography variant="caption" sx={{ color: '#0369A1', display: 'block', mt: 0.35, fontWeight: 700, fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}>
+                                        P.Rate: {fmtRateQty(getProductPurchaseRate(product, products))}
+                                      </Typography>
+                                    )}
                                     {belowCost ? (
                                       <Typography variant="caption" sx={{ color: '#dc2626', display: 'block', mt: 0.25, fontWeight: 600, whiteSpace: 'normal', lineHeight: 1.3 }}>
                                         ⚠️ Below cost ({fmtRateQty(cp)})
@@ -7064,12 +7161,13 @@ function SalesPageContent() {
                           onFocus={(e) => e.target.select()}
                           inputProps={{ step: 'any' }}
                           sx={{
-                            bgcolor: '#2e7d32',
+                            bgcolor: '#FFFFFF',
                             borderRadius: 0,
                             '& .MuiOutlinedInput-root': {
                               minHeight: 40,
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              bgcolor: '#FFFFFF',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '& fieldset': {
                                 borderColor: '#1b5e20',
                                 borderWidth: '2px'
@@ -7084,12 +7182,12 @@ function SalesPageContent() {
                             '& .MuiInputBase-input': {
                               padding: '8px',
                               fontWeight: 'bold',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important'
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important'
                             },
                             '& .MuiInputBase-input::placeholder': {
-                              color: 'rgba(255, 255, 255, 0.7) !important',
-                              WebkitTextFillColor: 'rgba(255, 255, 255, 0.7) !important',
+                              color: '#64748b !important',
+                              WebkitTextFillColor: '#64748b !important',
                               fontWeight: 'bold',
                               opacity: 1
                             }
@@ -9015,24 +9113,7 @@ function SalesPageContent() {
                 <ReceiptNotesFooter variant="thermal" />
               </Box>
 
-              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('OFFICE COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-                >
-                  Office Copy
-                </Button>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-                >
-                  Customer Copy
-                </Button>
-              </Box>
+              <InvoiceCopySelector value={receiptCopyType} onChange={setReceiptCopyType} />
               <CommercialInvoiceDocument
                 id="receipt-preview"
                 className="thermal-receipt"
@@ -9041,11 +9122,11 @@ function SalesPageContent() {
             </>
           )}
         </DialogContent>
-        <DialogActions sx={{ p: 3, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0' }} className="no-print">
+        <DialogActions sx={{ p: 2, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0', flexWrap: 'wrap', gap: 1 }} className="no-print">
           <Button
             onClick={() => setReceiptDialogOpen(false)}
             variant="outlined"
-            sx={{ minWidth: 100 }}
+            sx={{ minWidth: 90, borderRadius: 0 }}
           >
             Close
           </Button>
@@ -9055,7 +9136,7 @@ function SalesPageContent() {
               color="secondary"
               startIcon={<VisibilityIcon />}
               onClick={() => handleViewOriginalSaleFromReturn(currentBillData)}
-              sx={{ minWidth: 140, textTransform: 'none', fontWeight: 600 }}
+              sx={{ minWidth: 130, textTransform: 'none', fontWeight: 600, borderRadius: 0 }}
             >
               Original invoice
             </Button>
@@ -9064,36 +9145,50 @@ function SalesPageContent() {
             variant="contained"
             startIcon={isSendingWhatsApp ? <CircularProgress size={16} sx={{ color: 'white' }} /> : null}
             sx={{
-              minWidth: 150,
+              minWidth: 135,
               bgcolor: '#25D366',
               '&:hover': { bgcolor: '#1ebe5d' },
-              color: 'white'
+              color: 'white',
+              borderRadius: 0,
             }}
             onClick={() => handleSendWhatsApp(currentBillData)}
             disabled={isSendingWhatsApp}
             title="Copy invoice to clipboard and open WhatsApp Desktop"
           >
-            {isSendingWhatsApp ? 'Copying...' : '📲 WhatsApp'}
+            {isSendingWhatsApp ? 'Copying...' : 'Send WhatsApp'}
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
-            sx={{
-              minWidth: 150,
-              bgcolor: 'primary.main',
-              '&:hover': { bgcolor: 'primary.dark' }
-            }}
-            onClick={() => handlePrintBill('A4', true)}
+            sx={{ minWidth: 150, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
           >
-            Print A4
+            Print Office Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 165, bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+          >
+            Print Customer Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 145, bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+          >
+            Print Staff Copy
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
             sx={{
-              minWidth: 150,
-              bgcolor: '#fd7e14',
-              '&:hover': { bgcolor: '#e8690b' }
+              minWidth: 135,
+              bgcolor: '#475569',
+              '&:hover': { bgcolor: '#334155' },
+              borderRadius: 0,
             }}
             onClick={() => handlePrintBill('THERMAL', true)}
           >
@@ -9317,24 +9412,7 @@ function SalesPageContent() {
         <DialogContent sx={{ p: 0, bgcolor: 'white' }}>
           {selectedBill && (
             <>
-              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('OFFICE COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-                >
-                  Office Copy
-                </Button>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-                >
-                  Customer Copy
-                </Button>
-              </Box>
+              <InvoiceCopySelector value={receiptCopyType} onChange={setReceiptCopyType} />
               <CommercialInvoiceDocument
                 id="printable-invoice"
                 {...buildCommercialReceiptProps(selectedBill, receiptCopyType)}
@@ -9342,11 +9420,11 @@ function SalesPageContent() {
             </>
           )}
         </DialogContent>
-        <DialogActions sx={{ p: 3, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0' }} className="no-print">
+        <DialogActions sx={{ p: 2, bgcolor: 'grey.50', borderTop: '1px solid #e0e0e0', flexWrap: 'wrap', gap: 1 }} className="no-print">
           <Button
             onClick={handleCloseBillDialog}
             variant="outlined"
-            sx={{ minWidth: 100 }}
+            sx={{ minWidth: 90, borderRadius: 0 }}
           >
             Close
           </Button>
@@ -9356,7 +9434,7 @@ function SalesPageContent() {
               color="secondary"
               startIcon={<VisibilityIcon />}
               onClick={() => handleViewOriginalSaleFromReturn(selectedBill)}
-              sx={{ minWidth: 140, textTransform: 'none', fontWeight: 600 }}
+              sx={{ minWidth: 130, textTransform: 'none', fontWeight: 600, borderRadius: 0 }}
             >
               Original invoice
             </Button>
@@ -9365,36 +9443,50 @@ function SalesPageContent() {
             variant="contained"
             startIcon={isSendingWhatsApp ? <CircularProgress size={16} sx={{ color: 'white' }} /> : null}
             sx={{
-              minWidth: 150,
+              minWidth: 135,
               bgcolor: '#25D366',
               '&:hover': { bgcolor: '#1ebe5d' },
               color: 'white',
+              borderRadius: 0,
             }}
             onClick={() => handleSendWhatsApp(selectedBill, null, 'printable-invoice')}
             disabled={isSendingWhatsApp}
             title="Send invoice via WhatsApp Desktop"
           >
-            {isSendingWhatsApp ? 'Copying...' : 'WhatsApp'}
+            {isSendingWhatsApp ? 'Copying...' : 'Send WhatsApp'}
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
-            sx={{
-              minWidth: 140,
-              bgcolor: 'primary.main',
-              '&:hover': { bgcolor: 'primary.dark' }
-            }}
-            onClick={() => handlePrintBill('EXISTING', true, selectedBill)}
+            sx={{ minWidth: 150, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('EXISTING', true, selectedBill), 120); }}
           >
-            Print A4
+            Print Office Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 165, bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('EXISTING', true, selectedBill), 120); }}
+          >
+            Print Customer Copy
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<PrintIcon />}
+            sx={{ minWidth: 145, bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+            onClick={() => { setReceiptCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('EXISTING', true, selectedBill), 120); }}
+          >
+            Print Staff Copy
           </Button>
           <Button
             variant="contained"
             startIcon={<PrintIcon />}
             sx={{
-              minWidth: 140,
-              bgcolor: '#fd7e14',
-              '&:hover': { bgcolor: '#e8690b' }
+              minWidth: 135,
+              bgcolor: '#475569',
+              '&:hover': { bgcolor: '#334155' },
+              borderRadius: 0,
             }}
             onClick={() => {
               handlePrintBill('THERMAL', true, selectedBill);

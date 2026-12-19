@@ -19,7 +19,7 @@ import {
   buildSaleCommercialReceiptProps,
 } from './sale-utils';
 import { formatCustomerPhoneDisplay } from '@/lib/whatsapp-local';
-import { ReceiptBrandingHeader, ReceiptNotesFooter, CommercialInvoiceDocument } from '@/components/shared';
+import { ReceiptBrandingHeader, ReceiptNotesFooter, CommercialInvoiceDocument, InvoiceCopySelector } from '@/components/shared';
 import { useSalesContext } from './SalesContext';
 
 export default function SaleReceiptDialog() {
@@ -36,9 +36,12 @@ export default function SaleReceiptDialog() {
     handleSendWhatsApp,
     handlePrintBill,
     handleViewOriginalSaleFromReturn,
+    receiptCopyType,
+    setReceiptCopyType,
   } = useSalesContext();
 
-  const [copyType, setCopyType] = useState('OFFICE COPY');
+  const copyType = receiptCopyType || 'OFFICE COPY';
+  const setCopyType = setReceiptCopyType || (() => {});
   const linkedOriginalSaleId = getLinkedOriginalSaleId(currentBillData);
 
   const receiptProps = currentBillData
@@ -122,24 +125,7 @@ export default function SaleReceiptDialog() {
               <ReceiptNotesFooter variant="thermal" />
             </Box>
 
-            <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-              <Button
-                size="small"
-                variant={copyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                onClick={() => setCopyType('OFFICE COPY')}
-                sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: copyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: copyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-              >
-                Office Copy
-              </Button>
-              <Button
-                size="small"
-                variant={copyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                onClick={() => setCopyType('CUSTOMER COPY')}
-                sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: copyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: copyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-              >
-                Customer Copy
-              </Button>
-            </Box>
+            <InvoiceCopySelector value={copyType} onChange={setCopyType} />
 
             <CommercialInvoiceDocument
               id="receipt-preview"
@@ -150,7 +136,7 @@ export default function SaleReceiptDialog() {
         )}
       </DialogContent>
       <DialogActions sx={{ p: 2, bgcolor: '#F8FAFC', borderTop: '1px solid #E2E8F0', flexWrap: 'wrap', gap: 1 }} className="no-print">
-        <Button onClick={() => setReceiptDialogOpen(false)} variant="outlined" sx={{ minWidth: 96, borderRadius: 0 }}>
+        <Button onClick={() => setReceiptDialogOpen(false)} variant="outlined" sx={{ minWidth: 90, borderRadius: 0 }}>
           Close
         </Button>
         {linkedOriginalSaleId && (
@@ -167,7 +153,7 @@ export default function SaleReceiptDialog() {
         <Button
           variant="contained"
           startIcon={isSendingWhatsApp ? <CircularProgress size={16} sx={{ color: 'white' }} /> : null}
-          sx={{ minWidth: 140, bgcolor: '#25D366', '&:hover': { bgcolor: '#1ebe5d' }, color: 'white', borderRadius: 0 }}
+          sx={{ minWidth: 135, bgcolor: '#25D366', '&:hover': { bgcolor: '#1ebe5d' }, color: 'white', borderRadius: 0 }}
           onClick={() => handleSendWhatsApp(currentBillData)}
           disabled={isSendingWhatsApp}
         >
@@ -176,15 +162,31 @@ export default function SaleReceiptDialog() {
         <Button
           variant="contained"
           startIcon={<PrintIcon />}
-          sx={{ minWidth: 140, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
-          onClick={() => handlePrintBill('A4', true)}
+          sx={{ minWidth: 150, bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+          onClick={() => { setCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
         >
-          Print A4
+          Print Office Copy
         </Button>
         <Button
           variant="contained"
           startIcon={<PrintIcon />}
-          sx={{ minWidth: 140, bgcolor: '#fd7e14', '&:hover': { bgcolor: '#e8690b' }, borderRadius: 0 }}
+          sx={{ minWidth: 165, bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+          onClick={() => { setCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+        >
+          Print Customer Copy
+        </Button>
+        <Button
+          variant="contained"
+          startIcon={<PrintIcon />}
+          sx={{ minWidth: 145, bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+          onClick={() => { setCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('A4', true), 120); }}
+        >
+          Print Staff Copy
+        </Button>
+        <Button
+          variant="contained"
+          startIcon={<PrintIcon />}
+          sx={{ minWidth: 135, bgcolor: '#475569', '&:hover': { bgcolor: '#334155' }, borderRadius: 0 }}
           onClick={() => handlePrintBill('THERMAL', true)}
         >
           Print Thermal

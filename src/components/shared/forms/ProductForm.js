@@ -472,7 +472,7 @@ export function ProductForm({
             fullWidth
             size="small"
             type="number"
-            label="Base Rate"
+            label="Wholesale Price"
             placeholder="0"
             value={formData.pro_baser_price}
             onChange={(e) => setField('pro_baser_price', e.target.value)}

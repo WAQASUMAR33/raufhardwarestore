@@ -498,7 +498,7 @@ const EditableProductRow = memo(function EditableProductRow({
         />
       </TableCell>
 
-      {/* Base Rate (pro_baser_price) */}
+      {/* Wholesale Rate (pro_baser_price) */}
       <TableCell sx={{ width: 105 }}>
         <input
           type="number"
@@ -506,7 +506,7 @@ const EditableProductRow = memo(function EditableProductRow({
           value={draft.pro_baser_price}
           data-row-idx={index}
           data-col="pro_baser_price"
-          aria-label="Base Rate"
+          aria-label="Wholesale Rate"
           onChange={(e) => handleFieldChange('pro_baser_price', e.target.value)}
           onFocus={handleFocusStyle}
           onBlur={handleBlurStyle}

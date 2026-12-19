@@ -1210,7 +1210,7 @@ export default function ProductsPage() {
                     <TableCell align="right">PURCHASE RATE</TableCell>
                     <TableCell align="right">CRATE (CODERATE)</TableCell>
                     <TableCell align="right">SALE RATE</TableCell>
-                    <TableCell align="right">BASE RATE</TableCell>
+                    <TableCell align="right">WHOLESALE RATE</TableCell>
                     <TableCell align="center">ACTION</TableCell>
                   </TableRow>
                 </TableHead>
@@ -1862,7 +1862,7 @@ export default function ProductsPage() {
                     <TextField
                       fullWidth
                       size="small"
-                      label="Base Price"
+                      label="Wholesale Price"
                       name="pro_baser_price"
                       type="number"
                       inputProps={{ step: '0.01' }}

@@ -49,7 +49,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import DashboardLayout from '@/app/dashboard/components/dashboard-layout';
 import DateFilterInput from '@/app/dashboard/components/date-filter-input';
 import { BRAND, COMPANY } from '@/lib/brand-theme';
-import { BarcodeScannerBar, DuplicateRowDialog } from '@/components/shared';
+import { BarcodeScannerBar, DuplicateRowDialog, SaleModeToggle } from '@/components/shared';
+import { formatSaleModeLabel, getProductRateForMode, getProductPurchaseRate } from '@/lib/pricing-helper';
 import { QuickAddToolbar, QuickAddFieldLinks, QUICK_ADD_ROUTES } from '@/components/quick-add';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import {
@@ -151,6 +152,10 @@ export default function SaleCreateView() {
     selectedCustomerTypeFilter,
     selectedSaleForReturnMain,
     setBillType,
+    saleMode,
+    handleSaleModeChange,
+    showPurchaseRate,
+    setShowPurchaseRate,
     setCurrentBillData,
     setCurrentDraftId,
     setCurrentView,
@@ -236,7 +241,7 @@ export default function SaleCreateView() {
   const handleSaleProductScanned = React.useCallback(
     (matchedProduct, { mergeDuplicates }) => {
       const targetStore = formSelectedStore || (stores && stores.length > 0 ? stores[0] : null);
-      const defaultRate = parseFloat(matchedProduct.pro_sale_price || 0);
+      const defaultRate = getProductRateForMode(matchedProduct, saleMode);
       const costRate = getCartLineCostRate(matchedProduct, products);
       const availStock = parseFloat(matchedProduct.pro_stock_qnty || 0);
 
@@ -453,41 +458,51 @@ export default function SaleCreateView() {
                     </Box>
                   </Box>
 
-                  <Autocomplete
-                    size="small"
-                    options={['BILL', 'SALE_RETURN']}
-                    value={billType ?? 'BILL'}
-                    onChange={(e, newValue) => {
-                      setBillType(newValue || 'BILL');
-                      if (newValue !== 'SALE_RETURN') {
-                        setSelectedSaleForReturnMain(null);
-                      }
-                    }}
-                    autoSelect={true}
-                    autoHighlight={true}
-                    openOnFocus={true}
-                    selectOnFocus={true}
-                    renderInput={(params) => (
-                      <TextField
-                        {...params}
-                        placeholder="Select Transaction Type"
-                        variant="standard"
-                        onFocus={(e) => e.target.select()}
-                        sx={{
-                          minWidth: 200,
-                          '& .MuiInputBase-input': {
-                            color: 'white',
-                            fontWeight: 'bold',
-                            fontSize: '1.1rem',
-                            paddingRight: 2
-                          },
-                          '& .MuiInput-underline:before': { borderBottomColor: 'rgba(255,255,255,0.7)' },
-                          '& .MuiInput-underline:after': { borderBottomColor: 'white' },
-                          '& .MuiInput-underline:hover:not(.Mui-disabled):before': { borderBottomColor: 'white' }
-                        }}
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+                    {billType !== 'SALE_RETURN' && (
+                      <SaleModeToggle
+                        value={saleMode}
+                        onChange={handleSaleModeChange}
+                        variant="onDark"
+                        label="BILL TYPE:"
                       />
                     )}
-                  />
+                    <Autocomplete
+                      size="small"
+                      options={['BILL', 'SALE_RETURN']}
+                      value={billType ?? 'BILL'}
+                      onChange={(e, newValue) => {
+                        setBillType(newValue || 'BILL');
+                        if (newValue !== 'SALE_RETURN') {
+                          setSelectedSaleForReturnMain(null);
+                        }
+                      }}
+                      autoSelect={true}
+                      autoHighlight={true}
+                      openOnFocus={true}
+                      selectOnFocus={true}
+                      renderInput={(params) => (
+                        <TextField
+                          {...params}
+                          placeholder="Select Transaction Type"
+                          variant="standard"
+                          onFocus={(e) => e.target.select()}
+                          sx={{
+                            minWidth: 160,
+                            '& .MuiInputBase-input': {
+                              color: 'white',
+                              fontWeight: 'bold',
+                              fontSize: '1rem',
+                              paddingRight: 2
+                            },
+                            '& .MuiInput-underline:before': { borderBottomColor: 'rgba(255,255,255,0.7)' },
+                            '& .MuiInput-underline:after': { borderBottomColor: 'white' },
+                            '& .MuiInput-underline:hover:not(.Mui-disabled):before': { borderBottomColor: 'white' }
+                          }}
+                        />
+                      )}
+                    />
+                  </Box>
                 </Box>
 
               </Box>
@@ -781,8 +796,8 @@ export default function SaleCreateView() {
                     sx={{
                       width: '100%',
                       minWidth: 0,
-                      '& .MuiAutocomplete-popupIndicator': { color: 'white' },
-                      '& .MuiAutocomplete-clearIndicator': { color: 'white' }
+                      '& .MuiAutocomplete-popupIndicator': { color: '#000000' },
+                      '& .MuiAutocomplete-clearIndicator': { color: '#000000' }
                     }}
                     onKeyDown={(e) => {
                       commitDropdownOnTab(
@@ -894,15 +909,16 @@ export default function SaleCreateView() {
                         placeholder="Search by name, phone, address, city, reference"
                         onFocus={(e) => e.target.select()}
                         sx={{
-                          bgcolor: '#2e7d32',
+                          bgcolor: '#FFFFFF',
                           width: '100%',
                           minWidth: 0,
                           borderRadius: 0,
                           '& .MuiOutlinedInput-root': {
                             height: 44,
+                            bgcolor: '#FFFFFF',
                             fontSize: '0.975rem',
-                            color: 'white !important',
-                            WebkitTextFillColor: 'white !important',
+                            color: '#000000 !important',
+                            WebkitTextFillColor: '#000000 !important',
                             '& fieldset': {
                               borderColor: '#1b5e20',
                               borderWidth: '2px'
@@ -916,11 +932,11 @@ export default function SaleCreateView() {
                           },
                           '& .MuiInputBase-input': {
                             fontWeight: 'bold',
-                            color: 'white !important',
-                            WebkitTextFillColor: 'white !important',
+                            color: '#000000 !important',
+                            WebkitTextFillColor: '#000000 !important',
                             '&::placeholder': {
-                              color: 'rgba(255, 255, 255, 0.7) !important',
-                              WebkitTextFillColor: 'rgba(255, 255, 255, 0.7) !important',
+                              color: '#64748b !important',
+                              WebkitTextFillColor: '#64748b !important',
                               opacity: 1
                             }
                           }
@@ -1254,6 +1270,29 @@ export default function SaleCreateView() {
               </Box>
 
               {/* Product Table — Excel-style editable grid with 4-way arrow & Enter navigation */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75, flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569' }}>
+                  Active Pricing: <strong>{formatSaleModeLabel(saleMode)}</strong>
+                </Typography>
+                <Typography
+                  variant="caption"
+                  onClick={() => setShowPurchaseRate((prev) => !prev)}
+                  sx={{
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    px: 1,
+                    py: 0.25,
+                    border: '1px solid',
+                    borderColor: showPurchaseRate ? '#0284C7' : '#CBD5E1',
+                    bgcolor: showPurchaseRate ? '#E0F2FE' : '#F8FAFC',
+                    color: showPurchaseRate ? '#0369A1' : '#64748B',
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                  }}
+                >
+                  Ctrl + Z: Purchase Rate {showPurchaseRate ? 'VISIBLE' : 'HIDDEN'}
+                </Typography>
+              </Box>
               <TableContainer
                 component={Paper}
                 data-grid-container="true"
@@ -1394,6 +1433,11 @@ export default function SaleCreateView() {
                                       }}
                                       inputProps={{ ...gridNavProps(index, 'rate'), min: 0, step: 'any' }}
                                     />
+                                    {showPurchaseRate && (
+                                      <Typography variant="caption" sx={{ color: '#0369A1', display: 'block', mt: 0.35, fontWeight: 700, fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}>
+                                        P.Rate: {fmtRateQty(getProductPurchaseRate(product, products))}
+                                      </Typography>
+                                    )}
                                     {belowCost ? (
                                       <Typography variant="caption" sx={{ color: '#dc2626', display: 'block', mt: 0.25, fontWeight: 600, whiteSpace: 'normal', lineHeight: 1.3 }}>
                                         âš ï¸ Below cost ({fmtRateQty(cp)})
@@ -1605,12 +1649,13 @@ export default function SaleCreateView() {
                           onFocus={(e) => e.target.select()}
                           inputProps={{ step: 'any' }}
                           sx={{
-                            bgcolor: '#2e7d32',
+                            bgcolor: '#FFFFFF',
                             borderRadius: 0,
                             '& .MuiOutlinedInput-root': {
                               minHeight: 40,
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              bgcolor: '#FFFFFF',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '& fieldset': {
                                 borderColor: '#1b5e20',
                                 borderWidth: '2px'
@@ -1625,12 +1670,12 @@ export default function SaleCreateView() {
                             '& .MuiInputBase-input': {
                               padding: '8px',
                               fontWeight: 'bold',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important'
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important'
                             },
                             '& .MuiInputBase-input::placeholder': {
-                              color: 'rgba(255, 255, 255, 0.7) !important',
-                              WebkitTextFillColor: 'rgba(255, 255, 255, 0.7) !important',
+                              color: '#64748b !important',
+                              WebkitTextFillColor: '#64748b !important',
                               fontWeight: 'bold',
                               opacity: 1
                             }

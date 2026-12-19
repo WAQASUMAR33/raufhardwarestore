@@ -14,13 +14,14 @@ export default function SalePrintableBill() {
     isWalkinCustomer,
     getBillDisplayNo,
     getSaleDetailsInAddOrder,
+    receiptCopyType,
   } = useSalesContext();
 
   if (!currentBillData) return null;
 
   const receiptProps = buildSaleCommercialReceiptProps({
     bill: currentBillData,
-    copyType: 'OFFICE COPY',
+    copyType: receiptCopyType || 'OFFICE COPY',
     currentUser,
     getBillDisplayNo,
     getSaleDetailsInAddOrder,

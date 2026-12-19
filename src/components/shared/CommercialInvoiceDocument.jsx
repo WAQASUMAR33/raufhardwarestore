@@ -1,10 +1,74 @@
 'use client';
 
 import React from 'react';
-import { Box, Typography } from '@mui/material';
+import { Box, Button, Typography } from '@mui/material';
 import { useBranding } from '@/app/providers/branding-provider';
 import { normalizeBranding } from '@/lib/branding';
 import { ReceiptNotesFooter } from './ReceiptBrandingHeader';
+
+export const INVOICE_COPY_TYPES = [
+  { key: 'OFFICE COPY', label: 'Office Copy', color: '#1565C0' },
+  { key: 'CUSTOMER COPY', label: 'Customer Copy', color: '#15803D' },
+  { key: 'STAFF COPY', label: 'Staff Copy', color: '#D97706' },
+];
+
+export function resolveCopyBadgeColor(copyLabel, isReturn = false) {
+  if (isReturn) return '#DC2626';
+  const norm = String(copyLabel || '').toUpperCase();
+  if (norm.includes('STAFF')) return '#D97706';
+  if (norm.includes('CUSTOMER')) return '#15803D';
+  return '#1565C0';
+}
+
+export function InvoiceCopySelector({ value = 'OFFICE COPY', onChange, sx = {} }) {
+  const active = String(value || 'OFFICE COPY').toUpperCase();
+  return (
+    <Box
+      className="no-print"
+      sx={{
+        display: 'flex',
+        justifyContent: 'center',
+        flexWrap: 'wrap',
+        gap: 1,
+        pt: 1.75,
+        pb: 1.25,
+        px: 2,
+        bgcolor: '#F8FAFC',
+        borderBottom: '1px solid #E2E8F0',
+        ...sx,
+      }}
+    >
+      {INVOICE_COPY_TYPES.map((copy) => {
+        const isSelected = active === copy.key;
+        return (
+          <Button
+            key={copy.key}
+            size="small"
+            type="button"
+            variant={isSelected ? 'contained' : 'outlined'}
+            onClick={() => onChange?.(copy.key)}
+            sx={{
+              borderRadius: 0,
+              textTransform: 'none',
+              fontWeight: 700,
+              minWidth: 124,
+              boxShadow: 'none',
+              bgcolor: isSelected ? copy.color : '#FFFFFF',
+              borderColor: copy.color,
+              color: isSelected ? '#FFFFFF' : copy.color,
+              '&:hover': {
+                bgcolor: isSelected ? copy.color : `${copy.color}12`,
+                borderColor: copy.color,
+              },
+            }}
+          >
+            {copy.label}
+          </Button>
+        );
+      })}
+    </Box>
+  );
+}
 
 const fmtMoney = (v) => {
   const n = parseFloat(v || 0);
@@ -44,6 +108,14 @@ export function CommercialInvoiceDocument({
 }) {
   const ctx = useBranding();
   const b = normalizeBranding(brandingProp || ctx?.branding);
+
+  const normalizedCopy = String(copyLabel || 'OFFICE COPY').toUpperCase();
+  const isStaffCopy = normalizedCopy.includes('STAFF');
+  const isCustomerCopy = normalizedCopy.includes('CUSTOMER');
+  const showRateColumn = !isCustomerCopy && !isStaffCopy;
+  const showAmountColumn = !isStaffCopy;
+  const showSummaryBox = !isStaffCopy && summaryRows.length > 0;
+  const colCount = 3 + (showRateColumn ? 1 : 0) + (showAmountColumn ? 1 : 0);
 
   const totalQty = items.reduce((sum, it) => sum + (parseFloat(it?.qty ?? 0) || 0), 0);
   const itemsTotal = items.reduce(
@@ -298,9 +370,9 @@ export function CommercialInvoiceDocument({
           <tr>
             <th style={{ width: '44px', textAlign: 'center' }}>#</th>
             <th>Item Name</th>
-            <th style={{ width: '88px', textAlign: 'right' }}>Qty</th>
-            <th style={{ width: '110px', textAlign: 'right' }}>Rate</th>
-            <th style={{ width: '126px', textAlign: 'right' }}>Amount</th>
+            <th style={{ width: isStaffCopy ? '120px' : '88px', textAlign: 'right' }}>Qty</th>
+            {showRateColumn && <th style={{ width: '110px', textAlign: 'right' }}>Rate</th>}
+            {showAmountColumn && <th style={{ width: '126px', textAlign: 'right' }}>Amount</th>}
           </tr>
         </thead>
         <tbody>
@@ -323,14 +395,18 @@ export function CommercialInvoiceDocument({
                   <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
                     {fmtQty(qty)} {item?.unit ? <span style={{ fontSize: '0.7rem', fontWeight: 500, color: '#475569' }}>{item.unit}</span> : null}
                   </td>
-                  <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(rate)}</td>
-                  <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(amt)}</td>
+                  {showRateColumn && (
+                    <td style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(rate)}</td>
+                  )}
+                  {showAmountColumn && (
+                    <td style={{ textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(amt)}</td>
+                  )}
                 </tr>
               );
             })
           ) : (
             <tr>
-              <td colSpan={5} style={{ textAlign: 'center', padding: '14px', color: '#64748B' }}>
+              <td colSpan={colCount} style={{ textAlign: 'center', padding: '14px', color: '#64748B' }}>
                 No items
               </td>
             </tr>
@@ -340,14 +416,16 @@ export function CommercialInvoiceDocument({
               Total ({items.length} {items.length === 1 ? 'item' : 'items'}):
             </td>
             <td style={{ textAlign: 'right', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{fmtQty(totalQty)}</td>
-            <td style={{ textAlign: 'right', color: '#64748B' }}>—</td>
-            <td style={{ textAlign: 'right', fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(itemsTotal)}</td>
+            {showRateColumn && <td style={{ textAlign: 'right', color: '#64748B' }}>—</td>}
+            {showAmountColumn && (
+              <td style={{ textAlign: 'right', fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(itemsTotal)}</td>
+            )}
           </tr>
         </tbody>
       </Box>
 
-      {/* Right-Aligned Summary Box */}
-      {summaryRows.length > 0 && (
+      {/* Right-Aligned Summary Box (hidden on Staff Copy) */}
+      {showSummaryBox && (
         <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
           <Box
             component="table"

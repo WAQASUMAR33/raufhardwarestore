@@ -2,7 +2,8 @@ export { default as ReusableFormDialog } from './dialogs/ReusableFormDialog';
 export { default as BarcodeScannerBar } from './BarcodeScannerBar';
 export { default as DuplicateRowDialog } from './DuplicateRowDialog';
 export { ReceiptBrandingHeader, ReceiptNotesFooter } from './ReceiptBrandingHeader';
-export { CommercialInvoiceDocument } from './CommercialInvoiceDocument';
+export { CommercialInvoiceDocument, InvoiceCopySelector, resolveCopyBadgeColor } from './CommercialInvoiceDocument';
+export { SaleModeToggle } from './SaleModeToggle';
 
 export { ProductForm, ProductFormDialog } from './forms/ProductForm';
 export { CategoryForm, CategoryFormDialog } from './forms/CategoryForm';

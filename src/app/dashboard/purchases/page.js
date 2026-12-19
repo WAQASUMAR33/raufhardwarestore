@@ -595,7 +595,7 @@ const PURCHASE_ENTRY_ROW2_SX = {
   gridTemplateColumns: {
     xs: '1fr 1fr',
     sm: 'repeat(3, minmax(0, 1fr))',
-    md: 'minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 0.55fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 0.6fr) minmax(0, 0.55fr) 44px',
+    md: 'minmax(0, 2.7fr) minmax(0, 0.65fr) minmax(0, 0.75fr) minmax(0, 0.75fr) minmax(0, 0.75fr) minmax(0, 0.7fr) minmax(0, 0.6fr) 44px',
   },
   gap: { xs: 1.5, md: 1.75 },
   alignItems: 'end',
@@ -2018,9 +2018,10 @@ function PurchasesPageContent() {
   const addProductToPurchase = () => {
     if (!selectedProduct) return;
 
-    // Check if store is selected
-    if (!formData.store_id) {
-      alert('Please select a store before adding products');
+    // Silently resolve store_id from state or default store
+    const effectiveStoreId = formData.store_id || (stores?.[0]?.storeid?.toString() || '');
+    if (!effectiveStoreId) {
+      alert('No store available. Please create a store first.');
       return;
     }
 
@@ -2031,7 +2032,7 @@ function PurchasesPageContent() {
       id: Date.now(), // Unique ID for each addition
       pro_id: selectedProduct.pro_id,
       product_id: selectedProduct.pro_id, // Add product_id for console logging
-      store_id: formData.store_id, // Add store_id to each product detail
+      store_id: effectiveStoreId, // Add store_id to each product detail
       qnty: productFormData.qnty, // Changed from 'quantity' to 'qnty' to match table
       unit: selectedProduct.pro_unit,
       rate: productFormData.unit_rate,
@@ -4792,30 +4793,31 @@ function PurchasesPageContent() {
                           placeholder="Search by name, phone, or address"
                           onFocus={(e) => e.target.select()}
                           sx={{
-                            bgcolor: BRAND.primary.blue,
+                            bgcolor: '#FFFFFF',
                             width: '100%',
                             minWidth: 0,
                             borderRadius: 0,
                             '& .MuiOutlinedInput-root': {
                               height: 40,
                               fontSize: '0.95rem',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              bgcolor: '#FFFFFF',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '& fieldset': { borderColor: '#0D47A1', borderWidth: '2px' },
                               '&:hover fieldset': { borderColor: '#0f3aa8' },
                               '&.Mui-focused fieldset': { borderColor: '#0f3aa8' },
                             },
                             '& .MuiInputBase-input': {
                               fontWeight: 'bold',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '&::placeholder': {
-                                color: 'rgba(255, 255, 255, 0.75) !important',
-                                WebkitTextFillColor: 'rgba(255, 255, 255, 0.75) !important',
+                                color: '#64748b !important',
+                                WebkitTextFillColor: '#64748b !important',
                                 opacity: 1,
                               },
                             },
-                            '& .MuiAutocomplete-popupIndicator, & .MuiAutocomplete-clearIndicator': { color: 'white' },
+                            '& .MuiAutocomplete-popupIndicator, & .MuiAutocomplete-clearIndicator': { color: '#000000' },
                           }}
                         />
                       )}
@@ -5100,51 +5102,6 @@ function PurchasesPageContent() {
                   </Box>
 
                   <Box sx={PURCHASE_ENTRY_CELL_SX}>
-                      <Typography sx={PURCHASE_ENTRY_LABEL_SX}>STORE</Typography>
-                      <Autocomplete
-                        size="small"
-                        fullWidth
-                        autoSelect={true}
-                        autoHighlight={true}
-                        openOnFocus={true}
-                        selectOnFocus={true}
-                        options={stores}
-                        getOptionLabel={(option) => option.store_name}
-                        value={stores.find(store => store.storeid === parseInt(formData.store_id)) || null}
-                        onChange={(event, newValue) => {
-                          setFormData(prev => ({
-                            ...prev,
-                            store_id: newValue ? newValue.storeid.toString() : ''
-                          }));
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' && formData.store_id) {
-                            e.preventDefault();
-                            // Move focus to Product field
-                            const productInputs = document.querySelectorAll('input[placeholder*="Select product"]');
-                            if (productInputs.length > 0) {
-                              productInputs[0]?.focus();
-                            }
-                          }
-                        }}
-                        filterOptions={(options, { inputValue }) => {
-                          return options.filter(option =>
-                            option.store_name.toLowerCase().includes(inputValue.toLowerCase()) ||
-                            (option.store_address && option.store_address.toLowerCase().includes(inputValue.toLowerCase()))
-                          );
-                        }}
-                        renderInput={(params) => (
-                          <TextField
-                            {...params}
-                            placeholder={formData.store_id ? 'Store Selected' : 'Select store'}
-                            onFocus={(e) => e.target.select()}
-                            sx={{ ...PURCHASE_ENTRY_CONTROL_SX, '& .MuiInputBase-input': { fontWeight: formData.store_id ? 'bold' : 'normal' } }}
-                          />
-                        )}
-                      />
-                  </Box>
-
-                  <Box sx={PURCHASE_ENTRY_CELL_SX}>
                       <Typography sx={PURCHASE_ENTRY_LABEL_SX}>QTY</Typography>
                       <TextField
                         fullWidth
@@ -5360,7 +5317,6 @@ function PurchasesPageContent() {
                       <TableRow sx={{ bgcolor: '#dce6f1', '& th': { bgcolor: '#dce6f1 !important' } }}>
                         <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>S#</TableCell>
                         <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>Product</TableCell>
-                        <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>Store</TableCell>
                         <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>Qty</TableCell>
                         <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>PURCHASE RATE</TableCell>
                         <TableCell sx={PURCHASE_ENTRY_TABLE_HEAD_SX}>COST RATE</TableCell>
@@ -5396,14 +5352,6 @@ function PurchasesPageContent() {
                                   <Typography variant="body2" sx={{ fontWeight: 700 }}>
                                     {product?.pro_title || 'Unknown Product'}
                                   </Typography>
-                                </TableCell>
-                                <TableCell>
-                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                                    <StoreIcon sx={{ color: 'primary.main', fontSize: 15 }} />
-                                    <Typography variant="body2" sx={{ fontWeight: 500, fontSize: '0.8rem' }}>
-                                      {stores.find(store => store.storeid === parseInt(detail.store_id))?.store_name || 'Unknown Store'}
-                                    </Typography>
-                                  </Box>
                                 </TableCell>
                                 <TableCell>
                                   <TextField
@@ -5618,7 +5566,7 @@ function PurchasesPageContent() {
 
                           {/* Totals row */}
                           <TableRow sx={{ bgcolor: '#f1f5f9', borderTop: '2px solid #cbd5e1', '& td': { bgcolor: '#f1f5f9 !important' } }}>
-                            <TableCell colSpan={3} sx={{ fontWeight: 700, textAlign: 'right' }}>
+                            <TableCell colSpan={2} sx={{ fontWeight: 700, textAlign: 'right' }}>
                               Totals ({formData.purchase_details.length} items):
                             </TableCell>
                             <TableCell sx={{ fontWeight: 800, textAlign: 'right', fontFamily: 'monospace' }}>
@@ -5635,7 +5583,7 @@ function PurchasesPageContent() {
                         </>
                       ) : (
                         <TableRow>
-                          <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                          <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
                             <Typography variant="body2" color="text.secondary">
                               No products added yet — scan a barcode (F2) or select a product above
                             </Typography>
@@ -5783,8 +5731,7 @@ function PurchasesPageContent() {
                               },
                               () => {
                                 setBankAccountDropdownOpen(false);
-                                return document.querySelector('textarea[placeholder*="Additional notes"]')
-                                  || document.querySelector('input[placeholder*="Select Cargo Account"]');
+                                return document.querySelector('textarea[placeholder*="Additional notes"]');
                               }
                             );
                           }}
@@ -5841,87 +5788,17 @@ function PurchasesPageContent() {
                       </Box>
                     </Box>
 
-                    {/* Row 2: Total + Incity (left) | Notes + Cargo (right) */}
+                    {/* Row 2: Total Payment (left) | Notes (right) */}
                     <Box sx={PURCHASE_PAYMENT_ROW2_SX}>
-                      <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, height: '100%' }}>
+                      <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                         <Typography sx={PURCHASE_ENTRY_LABEL_SX}>TOTAL PAYMENT</Typography>
                         <PurchaseAmountTotal
                           variant="large"
                           value={parseFloat(formData.cash_payment || 0) + parseFloat(formData.bank_payment || 0)}
                         />
-
-                        <Box sx={{ ...PURCHASE_CHARGE_BOX_SX, mt: 0.5, flex: 1 }}>
-                          <Typography sx={PURCHASE_CHARGE_BOX_TITLE_SX}>Incity</Typography>
-                          <Box sx={PURCHASE_INCLUDE_BAR_SX}>
-                            <FormControlLabel
-                              control={
-                                <Checkbox
-                                  checked={formData.include_incity || false}
-                                  onChange={(e) => {
-                                    const newInclude = e.target.checked;
-                                    setFormData(prev => {
-                                      const incityAmount = parseFloat(prev.incity_own_labour || 0) + parseFloat(prev.incity_own_delivery || 0);
-                                      const updatedDetails = handleIncityDistribution(newInclude, incityAmount, prev.purchase_details, prev);
-                                      return { ...prev, include_incity: newInclude, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  size="small"
-                                  sx={{ color: BRAND.primary.blue }}
-                                />
-                              }
-                              label="Include Incity Charges"
-                            />
-                          </Box>
-                          <Box sx={PURCHASE_CHARGE_BODY_SX}>
-                            <Box sx={PURCHASE_CHARGE_INNER_GRID_SX}>
-                              <Box>
-                                <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Own Labour</Typography>
-                                <TextField
-                                  fullWidth
-                                  size="small"
-                                  type="number"
-                                  value={formData.incity_own_labour || ''}
-                                  onChange={(e) => {
-                                    const newVal = e.target.value;
-                                    setFormData(prev => {
-                                      const incityAmount = parseFloat(newVal || 0) + parseFloat(prev.incity_own_delivery || 0);
-                                      const updatedDetails = handleIncityDistribution(prev.include_incity, incityAmount, prev.purchase_details, prev);
-                                      return { ...prev, incity_own_labour: newVal, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  inputProps={{ min: 0 }}
-                                  sx={PURCHASE_ENTRY_CONTROL_SX}
-                                />
-                              </Box>
-                              <Box>
-                                <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Own Delivery</Typography>
-                                <TextField
-                                  fullWidth
-                                  size="small"
-                                  type="number"
-                                  value={formData.incity_own_delivery || ''}
-                                  onChange={(e) => {
-                                    const newVal = e.target.value;
-                                    setFormData(prev => {
-                                      const incityAmount = parseFloat(prev.incity_own_labour || 0) + parseFloat(newVal || 0);
-                                      const updatedDetails = handleIncityDistribution(prev.include_incity, incityAmount, prev.purchase_details, prev);
-                                      return { ...prev, incity_own_delivery: newVal, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  inputProps={{ min: 0 }}
-                                  sx={PURCHASE_ENTRY_CONTROL_SX}
-                                />
-                              </Box>
-                            </Box>
-                            <PurchaseAmountTotal
-                              label="Charges Total"
-                              value={parseFloat(formData.incity_charges_total || 0)}
-                            />
-                          </Box>
-                        </Box>
                       </Box>
 
-                      <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1, height: '100%' }}>
+                      <Box sx={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
                         <Typography sx={PURCHASE_ENTRY_LABEL_SX}>NOTES</Typography>
                         <TextField
                           fullWidth
@@ -5931,163 +5808,6 @@ function PurchasesPageContent() {
                           placeholder="Additional notes"
                           sx={PURCHASE_NOTES_CONTROL_SX}
                         />
-
-                        <Box sx={{ ...PURCHASE_CHARGE_BOX_SX, mt: 0.5, flex: 1 }}>
-                          <Typography sx={PURCHASE_CHARGE_BOX_TITLE_SX}>Cargo</Typography>
-                          <Box sx={PURCHASE_CHARGE_BODY_SX}>
-                            <Box>
-                              <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Cargo Account</Typography>
-                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                <Autocomplete
-                                  size="small"
-                                  multiple
-                                  sx={{ flex: 1, minWidth: 0 }}
-                                  openOnFocus
-                                  options={cargoAccounts.filter(a => !(selectedCargoAccounts || []).some(s => s.cus_id === a.cus_id))}
-                                  getOptionLabel={(option) => option.cus_name}
-                                  value={selectedCargoAccounts}
-                                  onChange={(e, newValue) => {
-                                    setSelectedCargoAccounts(newValue || []);
-                                    setFormData(prev => ({ ...prev, cargo_account_ids: (newValue || []).map(a => a.cus_id) }));
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Tab') {
-                                      setTimeout(() => { outLabourInputRef.current?.focus(); }, 0);
-                                    }
-                                  }}
-                                  renderTags={() => null}
-                                  renderInput={(params) => (
-                                    <TextField
-                                      {...params}
-                                      inputRef={cargoInputRef}
-                                      placeholder="Select Cargo Account"
-                                      size="small"
-                                      sx={PURCHASE_ENTRY_CONTROL_SX}
-                                    />
-                                  )}
-                                  renderOption={(props, option) => {
-                                    const { key, ...optionProps } = props;
-                                    return (
-                                      <Box component="li" key={key} {...optionProps}>
-                                        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', width: '100%' }}>
-                                          <Box sx={{ flex: 1 }}>
-                                            <Typography variant="body2" sx={{ fontWeight: (selectedCargoAccounts || []).some(s => s.cus_id === option.cus_id) ? 'bold' : 'medium' }}>
-                                              {option.cus_name}
-                                            </Typography>
-                                            <Typography variant="caption" color="text.secondary">
-                                              {option.cus_phone_no}
-                                            </Typography>
-                                          </Box>
-                                        </Box>
-                                      </Box>
-                                    );
-                                  }}
-                                />
-                                <IconButton
-                                  size="small"
-                                  onClick={() => openCustomerForm('cargo')}
-                                  sx={{
-                                    bgcolor: BRAND.primary.blue,
-                                    color: 'white',
-                                    '&:hover': { bgcolor: '#0D47A1' },
-                                    borderRadius: 0,
-                                    width: 40,
-                                    height: 40,
-                                    flexShrink: 0,
-                                  }}
-                                  title="Add New Cargo Account"
-                                >
-                                  <AddIcon />
-                                </IconButton>
-                              </Box>
-                            </Box>
-
-                            {(selectedCargoAccounts || []).length > 0 && (
-                              <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
-                                {(selectedCargoAccounts || []).map(acc => (
-                                  <Chip
-                                    key={acc.cus_id}
-                                    label={acc.cus_name}
-                                    size="small"
-                                    onDelete={() => {
-                                      setSelectedCargoAccounts(prev => {
-                                        const next = prev.filter(p => p.cus_id !== acc.cus_id);
-                                        setFormData(f => ({ ...f, cargo_account_ids: next.map(a => a.cus_id) }));
-                                        return next;
-                                      });
-                                    }}
-                                    sx={{ bgcolor: 'error.main', color: 'white', borderRadius: 0 }}
-                                  />
-                                ))}
-                              </Box>
-                            )}
-
-                            <Box sx={PURCHASE_CARGO_AMOUNTS_GRID_SX}>
-                              <Box>
-                                <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Out Labour</Typography>
-                                <TextField
-                                  fullWidth
-                                  size="small"
-                                  type="number"
-                                  inputRef={outLabourInputRef}
-                                  value={formData.out_labour_amount || ''}
-                                  onChange={(e) => {
-                                    const newVal = e.target.value;
-                                    setFormData(prev => {
-                                      const updatedDetails = handleCargoDistribution(prev.include_cargo_in_costprice, newVal, prev.out_delivery_amount, prev.purchase_details, prev);
-                                      return { ...prev, out_labour_amount: newVal, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  onFocus={(e) => e.target.select()}
-                                  inputProps={{ min: 0 }}
-                                  sx={PURCHASE_ENTRY_CONTROL_SX}
-                                />
-                              </Box>
-                              <Box>
-                                <Typography component="label" sx={PURCHASE_FIELD_LABEL_SX}>Out Delivery</Typography>
-                                <TextField
-                                  fullWidth
-                                  size="small"
-                                  type="number"
-                                  value={formData.out_delivery_amount || ''}
-                                  onChange={(e) => {
-                                    const newVal = e.target.value;
-                                    setFormData(prev => {
-                                      const updatedDetails = handleCargoDistribution(prev.include_cargo_in_costprice, prev.out_labour_amount, newVal, prev.purchase_details, prev);
-                                      return { ...prev, out_delivery_amount: newVal, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  onFocus={(e) => e.target.select()}
-                                  inputProps={{ min: 0 }}
-                                  sx={PURCHASE_ENTRY_CONTROL_SX}
-                                />
-                              </Box>
-                            </Box>
-                            <PurchaseAmountTotal
-                              label="Total Charges"
-                              value={parseFloat(formData.out_labour_amount || 0) + parseFloat(formData.out_delivery_amount || 0)}
-                            />
-                          </Box>
-                          <Box sx={{ ...PURCHASE_INCLUDE_BAR_SX, borderBottom: 'none', borderTop: '1px solid #dce3ed', mt: 'auto' }}>
-                            <FormControlLabel
-                              control={
-                                <Checkbox
-                                  checked={formData.include_cargo_in_costprice || false}
-                                  onChange={(e) => {
-                                    const newInclude = e.target.checked;
-                                    setFormData(prev => {
-                                      const updatedDetails = handleCargoDistribution(newInclude, prev.out_labour_amount, prev.out_delivery_amount, prev.purchase_details, prev);
-                                      return { ...prev, include_cargo_in_costprice: newInclude, purchase_details: updatedDetails };
-                                    });
-                                  }}
-                                  size="small"
-                                  sx={{ color: BRAND.primary.blue }}
-                                />
-                              }
-                              label="Include in cost price"
-                            />
-                          </Box>
-                        </Box>
                       </Box>
                     </Box>
                   </Box>

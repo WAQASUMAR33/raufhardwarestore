@@ -14,6 +14,7 @@ import {
   resolveCustomerWhatsAppPhone,
 } from '@/lib/whatsapp-local';
 import { SalesProvider } from './SalesContext';
+import { normalizeSaleMode, getProductRateForMode } from '@/lib/pricing-helper';
 import { getActiveBranding, buildReceiptHeaderHtml, escapeBrandingHtml } from '@/lib/branding';
 import { lazy } from 'react';
 
@@ -547,6 +548,49 @@ export default function SalesPageContent() {
     return params.get('type') === 'return' ? 'SALE_RETURN' : 'BILL';
   });
 
+  // Retail vs Wholesale sale mode & Ctrl+Z Purchase Rate toggle
+  const [saleMode, setSaleMode] = useState('RETAIL');
+  const [showPurchaseRate, setShowPurchaseRate] = useState(false);
+  const [receiptCopyType, setReceiptCopyType] = useState('OFFICE COPY');
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'z') {
+        e.preventDefault();
+        setShowPurchaseRate((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleSaleModeChange = (nextMode) => {
+    const normalized = normalizeSaleMode(nextMode);
+    setSaleMode(normalized);
+    if (formSelectedProduct) {
+      const nextRate = getProductRateForMode(formSelectedProduct, normalized);
+      const qty = parseFloat(productFormData.quantity) || 1;
+      setProductFormData((prev) => ({
+        ...prev,
+        rate: nextRate,
+        amount: Number((qty * nextRate).toFixed(0)),
+      }));
+    }
+    setProductTableData((prev) =>
+      prev.map((row) => {
+        const catalogProd = (products || []).find((p) => Number(p.pro_id) === Number(row.pro_id));
+        if (!catalogProd) return row;
+        const nextRate = getProductRateForMode(catalogProd, normalized);
+        const qty = parseFloat(row.quantity) || 0;
+        return {
+          ...row,
+          rate: nextRate,
+          amount: Number((qty * nextRate).toFixed(0)),
+        };
+      })
+    );
+  };
+
   // URL shortcuts: sale return or explicit ?view=create only (sidebar opens list)
   useEffect(() => {
     const viewParam = searchParams?.get('view');
@@ -560,6 +604,7 @@ export default function SalesPageContent() {
 
     if (viewParam === 'create') {
       setBillType('BILL');
+    setSaleMode('RETAIL');
       setCurrentView('create');
       return;
     }
@@ -892,6 +937,7 @@ export default function SalesPageContent() {
     setProductTableData([]);
     setPaymentData({ ...EMPTY_PAYMENT_DATA });
     setBillType('BILL');
+    setSaleMode('RETAIL');
     setProductFormData({ ...EMPTY_PRODUCT_FORM_DATA });
     setNewTransport({ amount: 0, accountId: '' });
     // Note: transportAccounts are global and should not be cleared
@@ -1061,8 +1107,8 @@ export default function SalesPageContent() {
     setFormSelectedProduct(selectedProduct);
 
     if (selectedProduct) {
-      // Update product form data with selected product details
-      const defaultRate = parseFloat(selectedProduct.pro_sale_price) || 0;
+      // Update product form data with selected product details (Retail or Wholesale rate)
+      const defaultRate = getProductRateForMode(selectedProduct, saleMode);
       setProductFormData(prev => ({
         ...prev,
         quantity: 1, // Default quantity to 1
@@ -1885,6 +1931,7 @@ export default function SalesPageContent() {
             setPaymentData({ ...EMPTY_PAYMENT_DATA });
             setSelectedSaleForReturnMain(null);
             setBillType('BILL');
+    setSaleMode('RETAIL');
             fetchData({ mode: 'list', silent: true });
           }, 1000);
         } else {
@@ -2003,6 +2050,7 @@ export default function SalesPageContent() {
         labour_charges: labourChargesValue, // Include labour charges
         shipping_amount: totalShippingAmount, // Include both transport and delivery charges
         bill_type: billType || 'BILL',
+        sale_mode: saleMode || 'RETAIL',
         reference: paymentData.notes || null,
         is_loaded_order: paymentData.isLoadedOrder || !!loadedOrderId, // Flag to indicate if this is a loaded order
         order_id: loadedOrderId || null, // Pass order_id to backend for direct conversion
@@ -2098,6 +2146,7 @@ export default function SalesPageContent() {
             bank_title: selectedBankAccount?.cus_name || null,
             shipping_amount: totalShippingAmount,
             bill_type: billType || 'BILL',
+        sale_mode: saleMode || 'RETAIL',
             reference: (paymentData.notes ? paymentData.notes + ' ' : '') + `[OFFLINE - Local]`,
             created_at: new Date().toISOString(),
             customer: formSelectedCustomer,
@@ -2257,6 +2306,7 @@ export default function SalesPageContent() {
           setPaymentData({ ...EMPTY_PAYMENT_DATA });
           setTransportOptions([]);
           setBillType('BILL');
+    setSaleMode('RETAIL');
           setCurrentView('list');
           fetchData({ mode: 'list', silent: true });
           showSnackbar(`Sale updated successfully! Ledger adjusted.${promiseSnackSuffix}`, 'success');
@@ -5088,6 +5138,13 @@ export default function SalesPageContent() {
     handleAddVehicle: () => {},
     handleWeightSizeKeyPress: () => {},
     handleRateKeyDown: () => {},
+    saleMode,
+    setSaleMode,
+    handleSaleModeChange,
+    showPurchaseRate,
+    setShowPurchaseRate,
+    receiptCopyType,
+    setReceiptCopyType,
     handleCostRateLockIconClick: () => {},
     handleUpdateTableItem: () => {},
 

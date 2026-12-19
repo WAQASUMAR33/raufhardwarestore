@@ -533,6 +533,9 @@ export const SALE_ENTRY_ROW1_RETURN_SX = {
   },
 };
 
+import { formatSaleModeLabel } from '@/lib/pricing-helper';
+import { resolveCopyBadgeColor } from '@/components/shared';
+
 export const SALE_ENTRY_ROW2_SX = {
   display: 'grid',
   gridTemplateColumns: {
@@ -578,6 +581,7 @@ export function buildSaleCommercialReceiptProps({
 
   const meta = [
     { label: isReturn ? 'RET. NO.:' : 'INV. NO.:', value: getBillDisplayNo ? getBillDisplayNo(bill) : (bill.sale_id || '—') },
+    ...(!isReturn ? [{ label: 'SALE TYPE:', value: formatSaleModeLabel(bill.sale_mode) }] : []),
     { label: 'DATE:', value: (formatDatePK && formatDatePK(bill?.created_at)) || '—' },
     { label: 'TIME:', value: (formatTimePK && formatTimePK(bill?.created_at)) || '—' },
     { label: 'CREATED BY:', value: (getCreatedByName && getCreatedByName(bill, currentUser)) || '—' },
@@ -641,7 +645,7 @@ export function buildSaleCommercialReceiptProps({
   return {
     docTitle: isReturn ? 'Sale Return Invoice' : 'Commercial Invoice',
     copyLabel: copyType,
-    badgeColor: isReturn ? '#DC2626' : (copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0'),
+    badgeColor: resolveCopyBadgeColor(copyType, isReturn),
     customer: {
       name: bill.customer?.cus_name || 'Walk-in Customer',
       nameUrdu: bill.customer?.name_urdu || '',

@@ -6,7 +6,13 @@ import { formatDatePK } from '@/lib/date-helper';
 import { BRAND, COMPANY } from '@/lib/brand-theme';
 import { openAccountLedgerTab, FINANCE_LEDGER_PATH } from '@/lib/ledger-tabs';
 import DashboardLayout from '../components/dashboard-layout';
-import { BarcodeScannerBar, DuplicateRowDialog, ReceiptBrandingHeader, ReceiptNotesFooter, CommercialInvoiceDocument } from '@/components/shared';
+import { BarcodeScannerBar, DuplicateRowDialog, ReceiptBrandingHeader, ReceiptNotesFooter, CommercialInvoiceDocument, InvoiceCopySelector, resolveCopyBadgeColor, SaleModeToggle } from '@/components/shared';
+import {
+  normalizeSaleMode,
+  formatSaleModeLabel,
+  getProductRateForMode,
+  getProductPurchaseRate,
+} from '@/lib/pricing-helper';
 import {
   QuickAddToolbar,
   QuickAddFieldLinks,
@@ -253,6 +259,7 @@ const buildQuotationCommercialReceiptProps = (billData, copyType = 'OFFICE COPY'
 
   const meta = [
     { label: 'QUOTE NO.:', value: `Q-${billData.sale_id}` },
+    { label: 'SALE TYPE:', value: formatSaleModeLabel(billData.sale_mode) },
     { label: 'DATE:', value: quoteDate },
   ];
   if (billData.reference) meta.push({ label: 'REF.:', value: billData.reference });
@@ -266,7 +273,7 @@ const buildQuotationCommercialReceiptProps = (billData, copyType = 'OFFICE COPY'
   return {
     docTitle: 'Quotation',
     copyLabel: copyType,
-    badgeColor: copyType === 'CUSTOMER COPY' ? '#15803D' : '#1565C0',
+    badgeColor: resolveCopyBadgeColor(copyType),
     customer: {
       name: billData.customer?.cus_name || 'Walk-in Customer',
       nameUrdu: billData.customer?.name_urdu || '',
@@ -450,6 +457,46 @@ function QuotationsPageContent() {
 
   // Edit sale state
   const [editSaleId, setEditSaleId] = useState(null);
+  const [saleMode, setSaleMode] = useState('RETAIL');
+  const [showPurchaseRate, setShowPurchaseRate] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key || '').toLowerCase() === 'z') {
+        e.preventDefault();
+        setShowPurchaseRate((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const handleSaleModeChange = (nextMode) => {
+    const normalized = normalizeSaleMode(nextMode);
+    setSaleMode(normalized);
+    if (formSelectedProduct) {
+      const nextRate = getProductRateForMode(formSelectedProduct, normalized);
+      const qty = parseFloat(productFormData.quantity) || 1;
+      setProductFormData((prev) => ({
+        ...prev,
+        rate: nextRate,
+        amount: Number((qty * nextRate).toFixed(2)),
+      }));
+    }
+    setProductTableData((prev) =>
+      prev.map((row) => {
+        const catalogProd = (products || []).find((p) => Number(p.pro_id) === Number(row.pro_id));
+        if (!catalogProd) return row;
+        const nextRate = getProductRateForMode(catalogProd, normalized);
+        const qty = parseFloat(row.quantity) || 0;
+        return {
+          ...row,
+          rate: nextRate,
+          amount: Number((qty * nextRate).toFixed(2)),
+        };
+      })
+    );
+  };
 
   // Customer creation popup state
   const [customerPopupOpen, setCustomerPopupOpen] = useState(false);
@@ -627,6 +674,7 @@ function QuotationsPageContent() {
 
   const handleNewQuotation = () => {
     setEditSaleId(null);
+    setSaleMode('RETAIL');
     setFormSelectedCustomer(null);
     setSelectedCustomerTypeFilter(null);
     setFormSelectedProduct(null);
@@ -841,6 +889,7 @@ function QuotationsPageContent() {
 
       setTransportOptions([]);
       setBillType('QUOTATION');
+      setSaleMode(normalizeSaleMode(saleData.sale_mode));
       setEditSaleId(saleData.sale_id);
       setCurrentView('create');
 
@@ -864,12 +913,13 @@ function QuotationsPageContent() {
     setFormSelectedProduct(selectedProduct);
 
     if (selectedProduct) {
+      const resolvedRate = getProductRateForMode(selectedProduct, saleMode);
       setProductFormData(prev => ({
         ...prev,
         quantity: 1,
-        rate: parseFloat(selectedProduct.pro_baser_price) || 0,
+        rate: resolvedRate,
         stock: 0,
-        amount: parseFloat(selectedProduct.pro_baser_price) || 0
+        amount: resolvedRate
       }));
 
       if (formSelectedStore?.storeid) {
@@ -1052,7 +1102,7 @@ function QuotationsPageContent() {
   const handleQuoteProductScanned = useCallback(
     (matchedProduct, { mergeDuplicates }) => {
       const targetStore = formSelectedStore || (stores && stores.length > 0 ? stores[0] : null);
-      const defaultRate = parseFloat(matchedProduct.pro_sale_price || 0);
+      const defaultRate = getProductRateForMode(matchedProduct, saleMode);
       const availStock = parseFloat(matchedProduct.pro_stock_qnty || 0);
 
       if (mergeDuplicates) {
@@ -1241,6 +1291,7 @@ function QuotationsPageContent() {
         loader_id: null,
         shipping_amount: totalShippingAmount,
         bill_type: 'QUOTATION',
+        sale_mode: saleMode || 'RETAIL',
         reference: paymentData.notes || null,
         sale_details: productTableData.map(product => ({
           pro_id: product.pro_id,
@@ -1291,6 +1342,7 @@ function QuotationsPageContent() {
           bank_title: selectedBankAccount?.cus_name || null,
           shipping_amount: totalShippingAmount,
           bill_type: 'QUOTATION',
+        sale_mode: saleMode || 'RETAIL',
           reference: paymentData.notes || null,
           created_at: new Date().toISOString(),
           customer: formSelectedCustomer,
@@ -1557,6 +1609,12 @@ function QuotationsPageContent() {
                 </Typography>
               </Box>
             </Box>
+            <SaleModeToggle
+              value={saleMode}
+              onChange={handleSaleModeChange}
+              variant="light"
+              label="BILL TYPE:"
+            />
           </Box>
 
           <QuickAddToolbar
@@ -1649,8 +1707,8 @@ function QuotationsPageContent() {
                       size="small"
                       sx={{ 
                         minWidth: 450,
-                        '& .MuiAutocomplete-popupIndicator': { color: 'white' },
-                        '& .MuiAutocomplete-clearIndicator': { color: 'white' }
+                        '& .MuiAutocomplete-popupIndicator': { color: '#000000' },
+                        '& .MuiAutocomplete-clearIndicator': { color: '#000000' }
                       }}
                       onKeyDown={(e) => {
                         if ((e.key === 'Tab' || e.key === 'Enter') && !e.shiftKey) {
@@ -1713,24 +1771,25 @@ function QuotationsPageContent() {
                           placeholder="Search by name, phone, address, city, reference..."
                           onFocus={(e) => e.target.select()}
                           sx={{
-                            bgcolor: BRAND.supporting.periwinkle,
+                            bgcolor: '#FFFFFF',
                             minWidth: 450,
                             borderRadius: 0,
                             '& .MuiOutlinedInput-root': {
+                              bgcolor: '#FFFFFF',
                               fontSize: '1.05rem',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '& fieldset': { borderColor: '#1A237E', borderWidth: '2px' },
                               '&:hover fieldset': { borderColor: '#3b44b8' },
                               '&.Mui-focused fieldset': { borderColor: '#3b44b8' },
                             },
                             '& .MuiInputBase-input': {
                               fontWeight: 'bold',
-                              color: 'white !important',
-                              WebkitTextFillColor: 'white !important',
+                              color: '#000000 !important',
+                              WebkitTextFillColor: '#000000 !important',
                               '&::placeholder': {
-                                color: 'rgba(255, 255, 255, 0.7) !important',
-                                WebkitTextFillColor: 'rgba(255, 255, 255, 0.7) !important',
+                                color: '#64748b !important',
+                                WebkitTextFillColor: '#64748b !important',
                                 opacity: 1
                               }
                             }
@@ -1983,6 +2042,29 @@ function QuotationsPageContent() {
               </Box>
 
               {/* Product Table — Excel-style editable grid with 4-way arrow & Enter navigation */}
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75, flexWrap: 'wrap', gap: 1 }}>
+                <Typography variant="caption" sx={{ fontWeight: 700, color: '#475569' }}>
+                  Active Pricing: <strong>{formatSaleModeLabel(saleMode)}</strong>
+                </Typography>
+                <Typography
+                  variant="caption"
+                  onClick={() => setShowPurchaseRate((prev) => !prev)}
+                  sx={{
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                    px: 1,
+                    py: 0.25,
+                    border: '1px solid',
+                    borderColor: showPurchaseRate ? '#0284C7' : '#CBD5E1',
+                    bgcolor: showPurchaseRate ? '#E0F2FE' : '#F8FAFC',
+                    color: showPurchaseRate ? '#0369A1' : '#64748B',
+                    fontWeight: 700,
+                    fontSize: '0.72rem',
+                  }}
+                >
+                  Ctrl + Z: Purchase Rate {showPurchaseRate ? 'VISIBLE' : 'HIDDEN'}
+                </Typography>
+              </Box>
               <TableContainer
                 component={Paper}
                 data-grid-container="true"
@@ -2098,6 +2180,11 @@ function QuotationsPageContent() {
                                 },
                               }}
                             />
+                            {showPurchaseRate && (
+                              <Typography variant="caption" sx={{ color: '#0369A1', display: 'block', mt: 0.35, fontWeight: 700, fontFamily: 'monospace', fontSize: '0.72rem', lineHeight: 1.25 }}>
+                                P.Rate: {fmtAmt(getProductPurchaseRate(row, products))}
+                              </Typography>
+                            )}
                             {belowCost && (
                               <Typography variant="caption" sx={{ color: '#dc2626', display: 'block', mt: 0.25, fontWeight: 600, fontSize: '0.68rem' }}>
                                 Below cost ({fmtAmt(costPrice)})
@@ -2717,36 +2804,45 @@ function QuotationsPageContent() {
         <DialogContent dividers sx={{ bgcolor: '#ffffff', p: 0 }}>
           {currentBillData && (
             <>
-              <Box className="no-print" sx={{ display: 'flex', justifyContent: 'center', gap: 1, pt: 2, pb: 1, bgcolor: '#F8FAFC', borderBottom: '1px solid #E2E8F0' }}>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'OFFICE COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('OFFICE COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'OFFICE COPY' ? '#1565C0' : '#FFFFFF', borderColor: '#1565C0', color: receiptCopyType === 'OFFICE COPY' ? '#FFFFFF' : '#1565C0' }}
-                >
-                  Office Copy
-                </Button>
-                <Button
-                  size="small"
-                  variant={receiptCopyType === 'CUSTOMER COPY' ? 'contained' : 'outlined'}
-                  onClick={() => setReceiptCopyType('CUSTOMER COPY')}
-                  sx={{ borderRadius: 0, textTransform: 'none', fontWeight: 700, bgcolor: receiptCopyType === 'CUSTOMER COPY' ? '#15803D' : '#FFFFFF', borderColor: '#15803D', color: receiptCopyType === 'CUSTOMER COPY' ? '#FFFFFF' : '#15803D' }}
-                >
-                  Customer Copy
-                </Button>
-              </Box>
+              <InvoiceCopySelector value={receiptCopyType} onChange={setReceiptCopyType} />
               <CommercialInvoiceDocument
                 {...buildQuotationCommercialReceiptProps(currentBillData, receiptCopyType)}
               />
             </>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>
-          <Button onClick={() => setReceiptDialogOpen(false)} sx={{ color: '#64748b' }}>Close</Button>
-          <Button onClick={() => handlePrintBill('A4')} startIcon={<PrintIcon />} variant="outlined" sx={{ borderColor: BRAND.supporting.periwinkle, color: BRAND.text.periwinkle }}>
-            Print A4
+        <DialogActions sx={{ px: 2, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0', flexWrap: 'wrap', gap: 1 }}>
+          <Button onClick={() => setReceiptDialogOpen(false)} variant="outlined" sx={{ color: '#64748b', borderRadius: 0 }}>Close</Button>
+          <Button
+            onClick={() => { setReceiptCopyType('OFFICE COPY'); setTimeout(() => handlePrintBill('A4'), 120); }}
+            startIcon={<PrintIcon />}
+            variant="contained"
+            sx={{ bgcolor: '#1565C0', '&:hover': { bgcolor: '#0D47A1' }, borderRadius: 0 }}
+          >
+            Print Office Copy
           </Button>
-          <Button onClick={() => handlePrintBill('THERMAL')} startIcon={<PrintIcon />} variant="contained" sx={{ bgcolor: BRAND.supporting.periwinkle, '&:hover': { bgcolor: '#1A237E' } }}>
+          <Button
+            onClick={() => { setReceiptCopyType('CUSTOMER COPY'); setTimeout(() => handlePrintBill('A4'), 120); }}
+            startIcon={<PrintIcon />}
+            variant="contained"
+            sx={{ bgcolor: '#15803D', '&:hover': { bgcolor: '#166534' }, borderRadius: 0 }}
+          >
+            Print Customer Copy
+          </Button>
+          <Button
+            onClick={() => { setReceiptCopyType('STAFF COPY'); setTimeout(() => handlePrintBill('A4'), 120); }}
+            startIcon={<PrintIcon />}
+            variant="contained"
+            sx={{ bgcolor: '#D97706', '&:hover': { bgcolor: '#B45309' }, borderRadius: 0 }}
+          >
+            Print Staff Copy
+          </Button>
+          <Button
+            onClick={() => handlePrintBill('THERMAL')}
+            startIcon={<PrintIcon />}
+            variant="contained"
+            sx={{ bgcolor: '#475569', '&:hover': { bgcolor: '#334155' }, borderRadius: 0 }}
+          >
             Print Thermal
           </Button>
         </DialogActions>
